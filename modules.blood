@@ -41,6 +41,8 @@ fn module_display_key(name: str) -> str {
     if lower == "terminalfont" { return "Terminal Font" }
     if lower == "cpu" { return "CPU" }
     if lower == "cpuusage" { return "CPU Usage" }
+    if lower == "netio" { return "Network I/O" }
+    if lower == "diskio" { return "Disk I/O" }
     if lower == "gpu" { return "GPU" }
     if lower == "memory" { return "Memory" }
     if lower == "swap" { return "Swap" }
@@ -437,6 +439,24 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
     if lower == "terminalfont" {
         // Unsupported terminal; hidden row by default.
         return []
+    };
+    if lower == "netio" {
+        let opt = detect_netio()
+        if opt is .None { return [] }
+        let r = opt ?? NetIoRate { name: "", default_route: false, rx_bytes: 0, tx_bytes: 0, rx_packets: 0, tx_packets: 0, rx_errors: 0, tx_errors: 0, rx_drops: 0, tx_drops: 0 }
+        let val = "${format_size(r.rx_bytes)}/s (IN) - ${format_size(r.tx_bytes)}/s (OUT)"
+        let args: Vec<(str, str)> = [("name", r.name.clone()), ("rx-bytes", format_size(r.rx_bytes)), ("tx-bytes", format_size(r.tx_bytes))]
+        return [Row.value("Network I/O (${r.name})", formatted_or(val, "netio", opts, args))]
+    };
+    if lower == "diskio" {
+        let rates = detect_diskio()
+        let rows: Vec<Row> = Vec.new()
+        for r in rates {
+            let val = "${format_size(r.bytes_read)}/s (R) - ${format_size(r.bytes_written)}/s (W)"
+            let args: Vec<(str, str)> = [("name", r.name.clone()), ("dev-path", r.dev_path.clone()), ("read-bytes", format_size(r.bytes_read)), ("write-bytes", format_size(r.bytes_written)), ("read-count", "${r.read_count}"), ("write-count", "${r.write_count}")]
+            rows.push(Row.value("Disk I/O (${r.name})", formatted_or(val, "diskio", opts, args)))
+        };
+        return rows
     };
     if lower == "cpuusage" {
         let vals = detect_cpu_usage()
@@ -1035,6 +1055,40 @@ pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sy
         obj = obj.add_str("theme", theme)
         obj = obj.add_str("size", size)
         return json_outcome(obj)
+    };
+    if lower == "netio" {
+        let opt = detect_netio()
+        if opt is .None { return JsonOutcome.Error("No network interface found") }
+        let r = opt ?? NetIoRate { name: "", default_route: false, rx_bytes: 0, tx_bytes: 0, rx_packets: 0, tx_packets: 0, rx_errors: 0, tx_errors: 0, rx_drops: 0, tx_drops: 0 }
+        let obj = json_obj()
+        obj = obj.add_str("name", r.name.clone())
+        obj = obj.add("defaultRoute", Json.Bool(r.default_route))
+        obj = obj.add_u64("txBytes", r.tx_bytes)
+        obj = obj.add_u64("rxBytes", r.rx_bytes)
+        obj = obj.add_u64("txPackets", r.tx_packets)
+        obj = obj.add_u64("rxPackets", r.rx_packets)
+        obj = obj.add_u64("rxErrors", r.rx_errors)
+        obj = obj.add_u64("txErrors", r.tx_errors)
+        obj = obj.add_u64("rxDrops", r.rx_drops)
+        obj = obj.add_u64("txDrops", r.tx_drops)
+        let arr = json_arr()
+        arr = arr.add_value(obj)
+        return json_outcome(arr)
+    };
+    if lower == "diskio" {
+        let rates = detect_diskio()
+        let arr = json_arr()
+        for r in rates {
+            let obj = json_obj()
+            obj = obj.add_str("name", r.name.clone())
+            obj = obj.add_str("devPath", r.dev_path.clone())
+            obj = obj.add_u64("bytesRead", r.bytes_read)
+            obj = obj.add_u64("bytesWritten", r.bytes_written)
+            obj = obj.add_u64("readCount", r.read_count)
+            obj = obj.add_u64("writeCount", r.write_count)
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
     };
     if lower == "cpuusage" {
         let vals = detect_cpu_usage()

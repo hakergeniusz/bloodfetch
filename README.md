@@ -7,7 +7,7 @@ Fastfetch-parity system fetch written in Blood, derived from Ross Bratton's `bfe
 - fastfetch 2.73.1 default structure byte-for-byte: Title, Separator, OS, Host, Kernel, Uptime, Packages, Shell, Display, DE, WM, WMTheme, Theme, Icons, Font, Cursor, Terminal, CPU, GPU, Memory, Swap, Disk, LocalIp, Locale, Break, Colors
 - JSON module schema matching fastfetch 2.73.1 (`--format json`)
 - 544 built-in logos from fastfetch's MIT-licensed logo set (`--logo <name>`, `--list-logos`)
-- Additional modules: BIOS, Board, Bootmgr, Btrfs, Chassis, CPUCache, CPUUsage, DateTime, DNS, Editor, InitSystem, Loadavg, Camera, Custom, Gamepad, Keyboard, Logo, Media, Monitor, Mouse, NPU, PhysicalDisk, PhysicalMemory, Player, PowerProfile, Processes, TerminalSize, TerminalTheme, TPM, Users, Version, Wallpaper, Zpool
+- Additional modules: BIOS, Board, Bootmgr, Btrfs, Chassis, CPUCache, CPUUsage, DateTime, DiskIO, NetIO, DNS, Editor, InitSystem, Loadavg, Camera, Custom, Gamepad, Keyboard, Logo, Media, Monitor, Mouse, NPU, PhysicalDisk, PhysicalMemory, Player, PowerProfile, Processes, TerminalSize, TerminalTheme, TPM, Users, Version, Wallpaper, Zpool
 - CLI: `--help`, `--version`, `--version-raw`, `--print-structure`, `--list-modules`, `--list-features`, `--list-logos`, `--structure`/`-s`, `--logo`, `--logo-type`, `--pipe`, `--plain`, `--format json|default`, `--json`, `--color`, `--no-color`, `--key-value-separator`, `-c/--config`
 - Config JSON modules with `type`, `key` and fastfetch `format` placeholders (e.g. OS/Kernel/Packages/CPU/GPU/Display/LocalIp/Bootmgr custom formats)
 - No child processes spawned at runtime

@@ -839,3 +839,103 @@ pub fn detect_cpu_usage() -> Vec<f64> needs { std.sys.Fs, std.sys.Clock } {
     };
     out
 }
+
+pub struct NetIoRate {
+    pub name: str
+    pub default_route: bool
+    pub rx_bytes: u64
+    pub tx_bytes: u64
+    pub rx_packets: u64
+    pub tx_packets: u64
+    pub rx_errors: u64
+    pub tx_errors: u64
+    pub rx_drops: u64
+    pub tx_drops: u64
+}
+
+fn net_iface_default() -> str needs { std.sys.Fs } {
+    let route = read_optional("/proc/net/route")
+    let lines = route.lines()
+    for i in 1..lines.len() {
+        let t = whitespace_tokens(lines[i])
+        if t.len() >= 8 && t[1] == "00000000" && t[7] == "00000000" {
+            return t[0].clone()
+        }
+    };
+    "".clone()
+}
+
+fn net_counters(iface: str) -> (u64, u64, u64, u64, u64, u64, u64, u64) needs { std.sys.Fs } {
+    let base = "/sys/class/net/${iface}/statistics"
+    (parse_u64_extra(read_trimmed("${base}/rx_bytes")), parse_u64_extra(read_trimmed("${base}/tx_bytes")), parse_u64_extra(read_trimmed("${base}/rx_packets")), parse_u64_extra(read_trimmed("${base}/tx_packets")), parse_u64_extra(read_trimmed("${base}/rx_errors")), parse_u64_extra(read_trimmed("${base}/tx_errors")), parse_u64_extra(read_trimmed("${base}/rx_dropped")), parse_u64_extra(read_trimmed("${base}/tx_dropped")))
+}
+
+fn rate_per_sec(v: u64, prev: u64) -> u64 {
+    if v > prev { (v - prev) * 1000 / 250 } else { 0 }
+}
+
+pub fn detect_netio() -> Option<NetIoRate> needs { std.sys.Fs, std.sys.Clock } {
+    let iface = net_iface_default()
+    let ifname = if iface.len() > 0 { iface } else {
+        let entries = try { std.sys.Fs.list("/sys/class/net")? } catch { std.sys.IoError { .. } => return .None }
+        let chosen = ""
+        for e in entries { if e.name != "lo" { chosen = e.name.clone(); break } };
+        chosen
+    };
+    if ifname.len() == 0 { return .None }
+    let (rx1, tx1, rp1, tp1, re1, te1, rd1, td1) = net_counters(ifname.clone())
+    std.time.sleep(std.time.millis(250))
+    let (rx2, tx2, rp2, tp2, re2, te2, rd2, td2) = net_counters(ifname.clone())
+    .Some(NetIoRate {
+        name: ifname, default_route: iface.len() > 0,
+        rx_bytes: rate_per_sec(rx2, rx1), tx_bytes: rate_per_sec(tx2, tx1),
+        rx_packets: rate_per_sec(rp2, rp1), tx_packets: rate_per_sec(tp2, tp1),
+        rx_errors: rate_per_sec(re2, re1), tx_errors: rate_per_sec(te2, te1),
+        rx_drops: rate_per_sec(rd2, rd1), tx_drops: rate_per_sec(td2, td1),
+    })
+}
+
+pub struct DiskIoRate {
+    pub name: str
+    pub dev_path: str
+    pub bytes_read: u64
+    pub bytes_written: u64
+    pub read_count: u64
+    pub write_count: u64
+}
+
+fn disk_io_sample(dev: str) -> (str, str, u64, u64, u64, u64) needs { std.sys.Fs } {
+    let base = "/sys/block/${dev}"
+    let vendor = read_trimmed("${base}/device/vendor")
+    let model = read_trimmed("${base}/device/model")
+    let name = if vendor.len() > 0 && model.len() > 0 { "${vendor} ${model}" } else if model.len() > 0 { model } else { dev.clone() }
+    let toks = whitespace_tokens(read_trimmed("${base}/stat"))
+    let f: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..8 { if i < toks.len() { f[i] = parse_u64_extra(toks[i]) } }
+    (name, "/dev/${dev}".clone(), f[2] * 512, f[6] * 512, f[0], f[4])
+}
+
+pub fn detect_diskio() -> Vec<DiskIoRate> needs { std.sys.Fs, std.sys.Clock } {
+    let out: Vec<DiskIoRate> = Vec.new()
+    let entries = try { std.sys.Fs.list("/sys/block")? } catch { std.sys.IoError { .. } => return out }
+    let names: Vec<str> = Vec.new()
+    let t1: Vec<(str, str, u64, u64, u64, u64)> = Vec.new()
+    for e in entries {
+        if e.name.len() == 0 || e.name.byte(0) == '.' { continue }
+        if !(try { std.sys.Fs.exists("/sys/block/${e.name}/device")? } catch { std.sys.IoError { .. } => false }) { continue }
+        names.push(e.name.clone())
+        t1.push(disk_io_sample(e.name.clone()))
+    };
+    if names.len() == 0 { return out }
+    std.time.sleep(std.time.millis(250))
+    for i in 0..names.len() {
+        let s1 = t1[i]
+        let (n2, p2, br2, bw2, rc2, wc2) = disk_io_sample(names[i])
+            out.push(DiskIoRate {
+            name: n2, dev_path: p2,
+            bytes_read: rate_per_sec(br2, s1.2), bytes_written: rate_per_sec(bw2, s1.3),
+            read_count: rate_per_sec(rc2, s1.4), write_count: rate_per_sec(wc2, s1.5),
+        })
+    };
+    out
+}
