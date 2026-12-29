@@ -427,3 +427,62 @@ pub fn detect_editor() -> Option<(str, str, str, str, str)> needs { std.sys.Env,
     let exe = basename(path)
     .Some((kind, name, path, exe, "".clone()))
 }
+
+pub struct TpmData {
+    pub version: str
+    pub description: str
+}
+
+pub fn detect_tpm() -> Option<TpmData> needs { std.sys.Fs } {
+    if !try { std.sys.Fs.exists("/sys/class/tpm/tpm0/")? } catch { std.sys.IoError { .. } => false } {
+        if !try { std.sys.Fs.exists("/sys/class/tpm/")? } catch { std.sys.IoError { .. } => false } {
+            return .None
+        }
+        return .None
+    }
+    let major = read_optional("/sys/class/tpm/tpm0/tpm_version_major").trim().clone()
+    if major.len() == 0 { return .None }
+    let version = if major == "2" { "2.0".clone() } else { major }
+    let description = read_optional("/sys/class/tpm/tpm0/device/description").trim().clone()
+    .Some(TpmData { version, description })
+}
+
+pub struct PowerProfileData {
+    pub profile: str
+    pub platform_api: str
+}
+
+fn platform_profile_to_display(value: str) -> str {
+    if value == "low-power" { return "Power Saver" }
+    if value == "quiet" { return "Quiet" }
+    if value == "cool" { return "Cool" }
+    if value == "balanced" { return "Balanced" }
+    if value == "balanced-performance" { return "Balanced Performance" }
+    if value == "performance" { return "Performance" }
+    value.clone()
+}
+
+fn epp_to_display(value: str) -> str {
+    if value == "power" { return "Power Saver" }
+    if value == "balance_power" { return "Balanced Power" }
+    if value == "default" { return "Balanced" }
+    if value == "balance_performance" { return "Balanced Performance" }
+    if value == "performance" { return "Performance" }
+    value.clone()
+}
+
+pub fn detect_powerprofile() -> Option<PowerProfileData> needs { std.sys.Fs } {
+    let p1 = read_optional("/sys/firmware/acpi/platform_profile").trim().clone()
+    if p1.len() > 0 {
+        return .Some(PowerProfileData { profile: platform_profile_to_display(p1), platform_api: "ACPI platform_profile".clone() })
+    }
+    let p2 = read_optional("/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference").trim().clone()
+    if p2.len() > 0 {
+        return .Some(PowerProfileData { profile: epp_to_display(p2), platform_api: "cpufreq energy_performance_preference".clone() })
+    }
+    let p3 = read_optional("/etc/tuned/active_profile").trim().clone()
+    if p3.len() > 0 {
+        return .Some(PowerProfileData { profile: p3, platform_api: "tuned active_profile".clone() })
+    }
+    .None
+}

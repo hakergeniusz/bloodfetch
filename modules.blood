@@ -49,6 +49,8 @@ fn module_display_key(name: str) -> str {
     if lower == "poweradapter" { return "Power Adapter" }
     if lower == "locale" { return "Locale" }
     if lower == "loadavg" { return "Load Average" }
+    if lower == "tpm" { return "TPM" }
+    if lower == "powerprofile" { return "Power Profile" }
     if lower == "processes" { return "Processes" }
     if lower == "users" { return "Users" }
     if lower == "datetime" { return "Date & Time" }
@@ -550,6 +552,24 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         let val = if rel.len() > 0 { "${b.version} (${rel})" } else { b.version.clone() }
         let args: Vec<(str, str)> = [("date", b.date.clone()), ("release", b.release.clone()), ("vendor", b.vendor.clone()), ("version", b.version.clone()), ("type", kind.clone())]
         return [Row.value("BIOS (${kind})", formatted_or(val, "bios", opts, args))]
+    };
+    if lower == "tpm" {
+        let opt = detect_tpm()
+        if opt is .None { return [] }
+        let t = opt ?? TpmData { version: "", description: "" }
+        if t.version.len() == 0 { return [] }
+        let val = t.version.clone()
+        let args: Vec<(str, str)> = [("version", t.version.clone()), ("description", t.description.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(val, "tpm", opts, args))]
+    };
+    if lower == "powerprofile" {
+        let opt = detect_powerprofile()
+        if opt is .None { return [] }
+        let p = opt ?? PowerProfileData { profile: "", platform_api: "" }
+        if p.profile.len() == 0 { return [] }
+        let val = p.profile.clone()
+        let args: Vec<(str, str)> = [("profile", p.profile.clone()), ("platform-api", p.platform_api.clone())]
+        return [Row.value("Power Profile", formatted_or(val, "powerprofile", opts, args))]
     };
     if lower == "board" {
         let b = detect_board()
@@ -1138,6 +1158,24 @@ pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sy
         obj = obj.add_str("vendor", b.vendor)
         obj = obj.add_str("version", b.version)
         obj = obj.add_str("type", b.firmware_type)
+        return json_outcome(obj)
+    };
+    if lower == "tpm" {
+        let opt = detect_tpm()
+        if opt is .None { return JsonOutcome.Error("TPM device is not found") }
+        let t = opt ?? TpmData { version: "", description: "" }
+        let obj = json_obj()
+        obj = obj.add_str("version", t.version)
+        obj = obj.add_str("description", t.description)
+        return json_outcome(obj)
+    };
+    if lower == "powerprofile" {
+        let opt = detect_powerprofile()
+        if opt is .None { return JsonOutcome.Error("No ACPI platform profile found") }
+        let p = opt ?? PowerProfileData { profile: "", platform_api: "" }
+        let obj = json_obj()
+        obj = obj.add_str("profile", p.profile)
+        obj = obj.add_str("platformApi", p.platform_api)
         return json_outcome(obj)
     };
     if lower == "board" {

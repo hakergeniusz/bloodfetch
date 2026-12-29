@@ -42,7 +42,7 @@ compare_args "--list-logos" --list-logos --pipe
 for logo in arch debian ubuntu fedora gentoo nixos macos alpine manjaro EndeavourOS CachyOS Archcraft; do
     compare_args "logo $logo" --pipe --structure Separator --logo "$logo"
 done
-compare_args "extra modules text" --pipe --logo none --structure BIOS:Board:Bootmgr:Chassis:InitSystem:DNS:CPUCache:TerminalSize:Monitor
+compare_args "extra modules text" --pipe --logo none --structure BIOS:Board:Bootmgr:Chassis:InitSystem:DNS:CPUCache:TerminalSize:Monitor:TPM:PowerProfile
 for st in "OS" "Kernel" "Shell" "Terminal" "CPU:GPU:Disk:LocalIp:Locale" "Battery:PowerAdapter"; do
     compare_args "structure $st" --pipe --logo none --structure "$st" 2>/dev/null || true
 done

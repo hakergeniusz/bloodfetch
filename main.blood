@@ -56,6 +56,8 @@ fn json_type_name(name: str) -> str {
     if lower == "processes" { return "Processes" }
     if lower == "version" { return "Version" }
     if lower == "bios" { return "BIOS" }
+    if lower == "tpm" { return "TPM" }
+    if lower == "powerprofile" { return "PowerProfile" }
     if lower == "board" { return "Board" }
     if lower == "chassis" { return "Chassis" }
     if lower == "bootmgr" { return "Bootmgr" }
