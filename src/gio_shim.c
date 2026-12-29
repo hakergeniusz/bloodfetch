@@ -2384,6 +2384,10 @@ static void (*bf_DestroyImageList)(Image *);
 static size_t (*bf_CopyMagickString)(char *, const char *, size_t);
 static void *(*bf_ImageToBlob)(const ImageInfo *, Image *, size_t *, ExceptionInfo *);
 static Image *(*bf_ResizeImage)(const Image *, size_t, size_t, FilterType, ExceptionInfo *);
+static Image *(*bf_CoalesceImages)(const Image *, ExceptionInfo *);
+static MagickBooleanType (*bf_SetImageAlphaChannel)(Image *, const AlphaChannelOption, ExceptionInfo *);
+static Image *(*bf_ConstituteImage)(const size_t, const size_t, const char *, const StorageType, const void *, ExceptionInfo *);
+static void (*bf_DestroyImage)(Image *);
 
 static int bf_magick_load(void) {
     if (bf_magick_handle) return 1;
@@ -2411,6 +2415,10 @@ static int bf_magick_load(void) {
     BF_MSYM(bf_CopyMagickString, "CopyMagickString");
     BF_MSYM(bf_ImageToBlob, "ImageToBlob");
     BF_MSYM(bf_ResizeImage, "ResizeImage");
+    BF_MSYM(bf_CoalesceImages, "CoalesceImages");
+    BF_MSYM(bf_SetImageAlphaChannel, "SetImageAlphaChannel");
+    BF_MSYM(bf_ConstituteImage, "ConstituteImage");
+    BF_MSYM(bf_DestroyImage, "DestroyImage");
     #undef BF_MSYM
     return 1;
 }
@@ -2483,6 +2491,361 @@ cleanup:
     return result;
 }
 
+
+static unsigned int bf_anim_index(int32_t requested, unsigned int frame_count) {
+    if (frame_count == 0) return 0;
+    if (requested < 0) {
+        uint32_t back = (uint32_t)(-(int64_t)requested);
+        return back <= frame_count ? frame_count - back : 0;
+    }
+    uint32_t index = (uint32_t)(requested - 1);
+    return index < frame_count ? index : frame_count - 1;
+}
+
+static int bf_magick_encode_frame(const char *source, long animation_frame, const char *magick, int magick_len,
+        unsigned int *pix_w, unsigned int *pix_h, unsigned char **out_blob, size_t *out_len) {
+    *out_blob = NULL; *out_len = 0;
+    if (!bf_magick_load()) return 1;
+    int result = 2;
+    ExceptionInfo *exception = NULL;
+    Image *raw = NULL;
+    Image *images = NULL;
+    Image *chosen = NULL;
+    ImageInfo *info_out = NULL;
+    unsigned char *rgba = NULL; size_t rgba_len = 0;
+    bf_MagickCoreGenesis(NULL, MagickFalse);
+    exception = bf_AcquireExceptionInfo();
+    if (!exception) goto cleanup;
+    ImageInfo *info_in = bf_AcquireImageInfo();
+    if (!info_in) goto cleanup;
+    bf_CopyMagickString(info_in->filename, source, strlen(source) + 1);
+    raw = bf_ReadImage(info_in, exception);
+    bf_DestroyImageInfo(info_in);
+    if (!raw) { result = 3; goto cleanup; }
+    for (Image *im = raw; im; im = im->next) {
+        im->background_color.red = 0;
+        im->background_color.green = 0;
+        im->background_color.blue = 0;
+        im->background_color.alpha = 0;
+        im->background_color.alpha_trait = BlendPixelTrait;
+        if (im->alpha_trait == UndefinedPixelTrait) {
+            bf_SetImageAlphaChannel(im, OpaqueAlphaChannel, exception);
+        }
+        if (im->delay == 0 && im->dispose == BackgroundDispose) im->dispose = NoneDispose;
+    }
+    images = bf_CoalesceImages(raw, exception);
+    bf_DestroyImageList(raw);
+    raw = NULL;
+    if (!images) { result = 4; goto cleanup; }
+    unsigned int frame_count = 0;
+    for (Image *im = images; im; im = im->next) frame_count++;
+    if (frame_count == 0) goto cleanup;
+    Image *first = images;
+    if (*pix_w == 0 && *pix_h == 0) {
+        *pix_w = (unsigned int)first->columns;
+        *pix_h = (unsigned int)first->rows;
+    } else if (*pix_w == 0) {
+        *pix_w = (unsigned int)((double)first->columns / (double)first->rows * *pix_h);
+    } else if (*pix_h == 0) {
+        *pix_h = (unsigned int)((double)first->rows / (double)first->columns * *pix_w);
+    }
+    if (*pix_w == 0 || *pix_h == 0) { result = 5; goto cleanup; }
+    unsigned int idx = bf_anim_index((int32_t)animation_frame, frame_count);
+    chosen = images;
+    for (unsigned int i = 0; i < idx && chosen; i++) chosen = chosen->next;
+    if (!chosen) goto cleanup;
+    Image *resized = bf_ResizeImage(chosen, *pix_w, *pix_h, UndefinedFilter, exception);
+    if (!resized) { result = 6; goto cleanup; }
+    info_out = bf_AcquireImageInfo();
+    if (!info_out) { bf_DestroyImageList(resized); goto cleanup; }
+    bf_CopyMagickString(info_out->magick, "RGBA", 5);
+    resized->depth = 8;
+    void *blob = bf_ImageToBlob(info_out, resized, &rgba_len, exception);
+    bf_DestroyImageList(resized);
+    if (!blob || rgba_len == 0) { if (blob) free(blob); result = 7; goto cleanup; }
+    rgba = (unsigned char *)blob;
+    if (rgba_len != (size_t)(*pix_w) * (*pix_h) * 4) { result = 7; goto cleanup; }
+    for (size_t i = 0; i + 3 < rgba_len; i += 4) {
+        if (rgba[i + 3] == 0) { rgba[i] = 0; rgba[i + 1] = 0; rgba[i + 2] = 0; }
+    }
+    if (strcmp(magick, "RGBA") == 0) {
+        *out_blob = rgba; *out_len = rgba_len;
+        rgba = NULL;
+        result = 0;
+    } else {
+        bf_DestroyImageInfo(info_out); info_out = NULL;
+        Image *wrapped = bf_ConstituteImage(*pix_w, *pix_h, "RGBA", CharPixel, rgba, exception);
+        if (!wrapped) { result = 8; goto cleanup; }
+        info_out = bf_AcquireImageInfo();
+        if (!info_out) { bf_DestroyImage(wrapped); goto cleanup; }
+        bf_CopyMagickString(info_out->magick, magick, (size_t)magick_len);
+        size_t slen = 0;
+        void *sblob = bf_ImageToBlob(info_out, wrapped, &slen, exception);
+        bf_DestroyImage(wrapped);
+        if (!sblob || slen == 0) { if (sblob) free(sblob); result = 9; goto cleanup; }
+        *out_blob = (unsigned char *)sblob; *out_len = slen;
+        result = 0;
+    }
+cleanup:
+    if (rgba) free(rgba);
+    if (info_out) bf_DestroyImageInfo(info_out);
+    if (images) bf_DestroyImageList(images);
+    if (raw) bf_DestroyImageList(raw);
+    if (exception) bf_DestroyExceptionInfo(exception);
+    bf_MagickCoreTerminus();
+    bf_magick_handle = NULL;
+    return result;
+}
+
+
+static const char *bf_anim_error(int code) {
+    switch (code) {
+        case 1: return "Image Magick library not found";
+        case 3: return "failed to load the image source";
+        case 4: return "failed to compose the animation frames";
+        case 5: return "invalid target dimensions";
+        case 6: return "failed to resize the animation frame";
+        case 7: return "failed to export the animation frame";
+        case 8: return "failed to wrap the animation frame";
+        case 9: return "failed to encode the animation frame as sixel";
+        default: return "Failed to load / convert the image source";
+    }
+}
+
+typedef struct BfAnimFrameBuf {
+    unsigned char *data;
+    size_t len;
+    int32_t delay_ms;
+} BfAnimFrameBuf;
+
+static int bf_magick_animation_frames(const char *source, unsigned int req_w, unsigned int req_h,
+        BfAnimFrameBuf **frames_out, unsigned int *count_out, int32_t *loop_out,
+        unsigned int *pix_w_out, unsigned int *pix_h_out) {
+    *frames_out = NULL; *count_out = 0; *loop_out = -1; *pix_w_out = req_w; *pix_h_out = req_h;
+    if (!bf_magick_load()) return 1;
+    int result = 2;
+    ExceptionInfo *exception = NULL;
+    Image *raw = NULL;
+    Image *images = NULL;
+    BfAnimFrameBuf *frames = NULL;
+    bf_MagickCoreGenesis(NULL, MagickFalse);
+    exception = bf_AcquireExceptionInfo();
+    if (!exception) goto cleanup;
+    ImageInfo *info_in = bf_AcquireImageInfo();
+    if (!info_in) goto cleanup;
+    bf_CopyMagickString(info_in->filename, source, strlen(source) + 1);
+    raw = bf_ReadImage(info_in, exception);
+    bf_DestroyImageInfo(info_in);
+    if (!raw) { result = 3; goto cleanup; }
+    for (Image *im = raw; im; im = im->next) {
+        im->background_color.red = 0;
+        im->background_color.green = 0;
+        im->background_color.blue = 0;
+        im->background_color.alpha = 0;
+        im->background_color.alpha_trait = BlendPixelTrait;
+        if (im->alpha_trait == UndefinedPixelTrait) bf_SetImageAlphaChannel(im, OpaqueAlphaChannel, exception);
+        if (im->delay == 0 && im->dispose == BackgroundDispose) im->dispose = NoneDispose;
+    }
+    images = bf_CoalesceImages(raw, exception);
+    bf_DestroyImageList(raw);
+    raw = NULL;
+    if (!images) { result = 4; goto cleanup; }
+    unsigned int frame_count = 0;
+    for (Image *im = images; im; im = im->next) frame_count++;
+    if (frame_count == 0) { result = 4; goto cleanup; }
+    Image *first = images;
+    unsigned int pw = req_w, ph = req_h;
+    if (pw == 0 && ph == 0) { pw = (unsigned int)first->columns; ph = (unsigned int)first->rows; }
+    else if (pw == 0) { pw = (unsigned int)((double)first->columns / (double)first->rows * ph); }
+    else if (ph == 0) { ph = (unsigned int)((double)first->rows / (double)first->columns * pw); }
+    if (pw == 0 || ph == 0) { result = 5; goto cleanup; }
+    int32_t loop_count;
+    if (first->iterations == 0) loop_count = 0;
+    else if (first->iterations == 1) loop_count = -1;
+    else {
+        size_t loops = first->iterations - 1;
+        loop_count = loops > (size_t)INT32_MAX ? INT32_MAX : (int32_t)loops;
+    }
+    int32_t min_gap = 10;
+    for (Image *im = images; im; im = im->next) {
+        int32_t raw_cs;
+        if (im->ticks_per_second <= 0) raw_cs = (int32_t)im->delay;
+        else raw_cs = (int32_t)((uint64_t)im->delay * 100u / (uint64_t)im->ticks_per_second);
+        if (raw_cs > 0) { min_gap = 0; break; }
+    }
+    frames = (BfAnimFrameBuf *)calloc(frame_count, sizeof(BfAnimFrameBuf));
+    if (!frames) goto cleanup;
+    unsigned int idx = 0;
+    for (Image *im = images; im; im = im->next, idx++) {
+        int32_t raw_cs;
+        if (im->ticks_per_second <= 0) raw_cs = (int32_t)im->delay;
+        else raw_cs = (int32_t)((uint64_t)im->delay * 100u / (uint64_t)im->ticks_per_second);
+        int32_t gap = (int32_t)((uint32_t)raw_cs > (uint32_t)min_gap ? (uint32_t)raw_cs : (uint32_t)min_gap) * 10;
+        frames[idx].delay_ms = gap > 0 ? gap : -1;
+        Image *resized = bf_ResizeImage(im, pw, ph, UndefinedFilter, exception);
+        if (!resized) { result = 6; goto cleanup; }
+        ImageInfo *out_info = bf_AcquireImageInfo();
+        if (!out_info) { bf_DestroyImageList(resized); result = 7; goto cleanup; }
+        bf_CopyMagickString(out_info->magick, "RGBA", 5);
+        resized->depth = 8;
+        size_t blen = 0;
+        void *blob = bf_ImageToBlob(out_info, resized, &blen, exception);
+        bf_DestroyImageInfo(out_info);
+        bf_DestroyImageList(resized);
+        if (!blob || blen != (size_t)pw * ph * 4) { if (blob) free(blob); result = 7; goto cleanup; }
+        unsigned char *rgba = (unsigned char *)blob;
+        for (size_t k = 0; k + 3 < blen; k += 4) {
+            if (rgba[k + 3] == 0) { rgba[k] = 0; rgba[k+1] = 0; rgba[k+2] = 0; }
+        }
+        frames[idx].data = rgba;
+        frames[idx].len = blen;
+    }
+    *frames_out = frames; frames = NULL;
+    *count_out = frame_count;
+    *loop_out = loop_count;
+    *pix_w_out = pw; *pix_h_out = ph;
+    result = 0;
+cleanup:
+    if (frames) {
+        for (unsigned int i = 0; i < *count_out; i++) free(frames[i].data);
+        free(frames);
+    }
+    if (images) bf_DestroyImageList(images);
+    if (raw) bf_DestroyImageList(raw);
+    if (exception) bf_DestroyExceptionInfo(exception);
+    bf_MagickCoreTerminus();
+    bf_magick_handle = NULL;
+    return result;
+}
+
+/* kitty animation (FKA1) serialization/emission */
+static void bf_buf_append(char **buf, size_t *len, size_t *cap, const void *data, size_t n) {
+    if (*len + n + 1 > *cap) {
+        size_t nc = *cap ? *cap * 2 : 256;
+        while (nc < *len + n + 1) nc *= 2;
+        char *nb = (char *)realloc(*buf, nc);
+        if (!nb) return;
+        *buf = nb; *cap = nc;
+    }
+    memcpy(*buf + *len, data, n);
+    *len += n;
+    (*buf)[*len] = 0;
+}
+static void bf_buf_u32(char **buf, size_t *len, size_t *cap, uint32_t v) { bf_buf_append(buf, len, cap, &v, 4); }
+static void bf_buf_i32(char **buf, size_t *len, size_t *cap, int32_t v) { bf_buf_append(buf, len, cap, &v, 4); }
+typedef struct BfKittyFrameInfo { int32_t delay_ms; uint32_t payload_len; uint8_t compressed; } BfKittyFrameInfo;
+static void bf_serialize_kitty_anim(char **out, size_t *outlen, uint32_t width, uint32_t height,
+        uint32_t frame_count, int32_t loop_count, const BfKittyFrameInfo *frames, const char *payload, size_t payload_len) {
+    char *buf = NULL; size_t len = 0, cap = 0;
+    bf_buf_append(&buf, &len, &cap, "FKA1", 4);
+    bf_buf_u32(&buf, &len, &cap, width);
+    bf_buf_u32(&buf, &len, &cap, height);
+    bf_buf_u32(&buf, &len, &cap, frame_count);
+    bf_buf_i32(&buf, &len, &cap, loop_count);
+    for (uint32_t i = 0; i < frame_count; i++) {
+        bf_buf_i32(&buf, &len, &cap, frames[i].delay_ms);
+        bf_buf_u32(&buf, &len, &cap, frames[i].payload_len);
+        bf_buf_append(&buf, &len, &cap, &frames[i].compressed, 1);
+    }
+    bf_buf_append(&buf, &len, &cap, payload, payload_len);
+    *out = buf; *outlen = len;
+}
+static int bf_parse_kitty_anim(const char *data, size_t length, uint32_t *width, uint32_t *height,
+        uint32_t *frame_count, int32_t *loop_count, BfKittyFrameInfo **frames_out, const char **payload_out, size_t *payload_len_out) {
+    if (length < 20 || memcmp(data, "FKA1", 4) != 0) return 0;
+    size_t off = 4;
+    memcpy(width, data + off, 4); off += 4;
+    memcpy(height, data + off, 4); off += 4;
+    memcpy(frame_count, data + off, 4); off += 4;
+    memcpy(loop_count, data + off, 4); off += 4;
+    if (*frame_count == 0) return 0;
+    BfKittyFrameInfo *frames = (BfKittyFrameInfo *)calloc(*frame_count, sizeof(BfKittyFrameInfo));
+    if (!frames) return 0;
+    size_t total = 0;
+    for (uint32_t i = 0; i < *frame_count; i++) {
+        if (off + 9 > length) { free(frames); return 0; }
+        memcpy(&frames[i].delay_ms, data + off, 4); off += 4;
+        memcpy(&frames[i].payload_len, data + off, 4); off += 4;
+        frames[i].compressed = (uint8_t)data[off++];
+        total += frames[i].payload_len;
+    }
+    if (off + total > length) { free(frames); return 0; }
+    *frames_out = frames;
+    *payload_out = data + off;
+    *payload_len_out = total;
+    return 1;
+}
+static uint32_t bf_kitty_image_id(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    uint32_t id = (uint32_t)((uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u);
+    id ^= (uint32_t)getpid() * 2654435761u;
+    id ^= (uint32_t)((uintptr_t)&id >> 4);
+    id &= 0xFFFFFF;
+    return id ? id : 1;
+}
+static void bf_append_kitty_chunk(char **buf, size_t *len, size_t *cap, const char **blob, size_t *remaining,
+        int print_escape, const char *control_prefix) {
+    uint32_t chunk = *remaining > 4096 ? 4096 : (uint32_t)*remaining;
+    if (print_escape) bf_buf_append(buf, len, cap, "\033_G", 3);
+    else bf_buf_append(buf, len, cap, ",", 1);
+    if (control_prefix) { bf_buf_append(buf, len, cap, control_prefix, strlen(control_prefix)); bf_buf_append(buf, len, cap, ",", 1); }
+    bf_buf_append(buf, len, cap, chunk != *remaining ? "m=1" : "m=0", 3);
+    bf_buf_append(buf, len, cap, ";", 1);
+    bf_buf_append(buf, len, cap, *blob, chunk);
+    bf_buf_append(buf, len, cap, "\033\\", 2);
+    *remaining -= chunk; *blob += chunk;
+}
+static void bf_emit_kitty_animation(char **out, size_t *outlen, uint32_t width, uint32_t height,
+        uint32_t frame_count, int32_t loop_count, const BfKittyFrameInfo *frames, const char *payload, uint32_t image_id) {
+    char *buf = NULL; size_t len = 0, cap = 0;
+    const char *pos = payload;
+    char head[256];
+    for (uint32_t i = 0; i < frame_count; i++) {
+        size_t flen = frames[i].payload_len;
+        int n;
+        if (i == 0) n = snprintf(head, sizeof(head), "\033_Ga=T,f=32,s=%u,v=%u,i=%u,q=2", width, height, image_id);
+        else n = snprintf(head, sizeof(head), "\033_Ga=f,f=32,s=%u,v=%u,i=%u,z=%d,X=1,q=2", width, height, image_id,
+                frames[i].delay_ms > 0 ? (int)frames[i].delay_ms : 0);
+        bf_buf_append(&buf, &len, &cap, head, (size_t)n);
+        if (frames[i].compressed) bf_buf_append(&buf, &len, &cap, ",o=z", 4);
+        bf_append_kitty_chunk(&buf, &len, &cap, &pos, &flen, 0, NULL);
+        while (flen > 0) {
+            bf_append_kitty_chunk(&buf, &len, &cap, &pos, &flen, 1, i == 0 ? "q=2" : "a=f,q=2");
+        }
+        if (i == 0) {
+            int gap = frames[i].delay_ms > 0 ? (int)frames[i].delay_ms : 0;
+            n = snprintf(head, sizeof(head), "\033_Ga=a,i=%u,r=1,z=%d,q=2\033\\", image_id, gap);
+            bf_buf_append(&buf, &len, &cap, head, (size_t)n);
+        }
+    }
+    int32_t loops = 1;
+    if (loop_count > 0) loops = loop_count < INT32_MAX ? loop_count + 1 : INT32_MAX;
+    int n = snprintf(head, sizeof(head), "\033_Ga=a,i=%u,v=%d,q=2\033\\", image_id, (int)loops);
+    bf_buf_append(&buf, &len, &cap, head, (size_t)n);
+    n = snprintf(head, sizeof(head), "\033_Ga=a,i=%u,s=3,q=2\033\\", image_id);
+    bf_buf_append(&buf, &len, &cap, head, (size_t)n);
+    *out = buf; *outlen = len;
+}
+static unsigned char *bf_compress_blob_dup(const unsigned char *data, size_t len, size_t *outlen, int *compressed) {
+    *compressed = 0;
+    if (bf_zlib_load()) {
+        unsigned long bound = (unsigned long)bf_compressBound((unsigned long)len);
+        unsigned char *comp = (unsigned char *)malloc(bound ? bound : 1);
+        if (comp) {
+            unsigned long olen = bound;
+            if (bf_compress2(comp, &olen, data, (unsigned long)len, 6) == 0) {
+                *outlen = (size_t)olen; *compressed = 1; return comp;
+            }
+            free(comp);
+        }
+    }
+    unsigned char *copy = (unsigned char *)malloc(len ? len : 1);
+    memcpy(copy, data, len);
+    *outlen = len;
+    return copy;
+}
+
 static int bf_logo_get_char_dims(double *char_w, double *char_h) {
     unsigned short rows = 0, cols = 0, xpix = 0, ypix = 0;
     if (bf_logo_term_size(&rows, &cols, &xpix, &ypix)) {
@@ -2532,10 +2895,163 @@ static void bf_logo_result_write(const char *start_seq, const char *padding_top,
     }
 }
 
+
+/* ---- image logo cache (fastfetch-compatible layout) ---- */
+static int bf_mk_wcwidth(uint32_t wc);
+#include <pwd.h>
+static int bf_mkdir_p(const char *path) {
+    char tmp[4096];
+    snprintf(tmp, sizeof(tmp), "%s", path);
+    size_t len = strlen(tmp);
+    while (len > 1 && tmp[len - 1] == '/') tmp[--len] = 0;
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p == '/') {
+            *p = 0;
+            mkdir(tmp, 0755);
+            *p = '/';
+        }
+    }
+    if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return 0;
+    return 1;
+}
+static uint64_t bf_cache_mtime(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    if (st.st_mtim.tv_sec <= 0) return 0;
+    return (uint64_t)st.st_mtim.tv_sec * 1000ull + (uint64_t)st.st_mtim.tv_nsec / 1000000ull;
+}
+static int bf_cache_dir_build(char *out, size_t cap, const char *real_src, unsigned pw, unsigned ph) {
+    char root[3072];
+    const char *xdg = getenv("XDG_CACHE_HOME");
+    if (xdg && xdg[0]) {
+        snprintf(root, sizeof(root), "%s", xdg);
+        size_t l = strlen(root);
+        if (l > 0 && root[l - 1] != '/') { root[l] = '/'; root[l+1] = 0; }
+    } else {
+        const char *home = NULL;
+        struct passwd *pw_ent = getpwuid(getuid());
+        if (pw_ent && pw_ent->pw_dir) home = pw_ent->pw_dir;
+        if (!home || !home[0]) home = getenv("HOME");
+        if (!home) home = "/tmp";
+        snprintf(root, sizeof(root), "%s%s", home, home[strlen(home)-1]=='/' ? "" : "/");
+        size_t l = strlen(root);
+        if (l + 8 < sizeof(root)) memcpy(root + l, ".cache/", 8);
+    }
+    int n = snprintf(out, cap, "%sfastfetch/images%s/%ux%u/", root, real_src, pw, ph);
+    return n > 0 && (size_t)n < cap;
+}
+static int bf_cache_write_file(const char *dir, const char *name, const void *data, size_t len, int mode) {
+    if (mode == 0) return 0;
+    if (!bf_mkdir_p(dir)) return 0;
+    char path[4608];
+    snprintf(path, sizeof(path), "%s%s", dir, name);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return 0;
+    int ok = len == 0 || bf_write_all(fd, data, len);
+    close(fd);
+    return ok;
+}
+static int bf_cache_read_data(const char *dir, const char *name, void *buf, size_t len) {
+    char path[4608];
+    snprintf(path, sizeof(path), "%s%s", dir, name);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    size_t got = 0;
+    while (got < len) {
+        ssize_t n = read(fd, (char *)buf + got, len - got);
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    close(fd);
+    return got == len;
+}
+static int bf_cache_read_blob(const char *dir, const char *name, char **out, size_t *outlen, int require_nonempty) {
+    *out = NULL; *outlen = 0;
+    char path[4608];
+    snprintf(path, sizeof(path), "%s%s", dir, name);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    struct stat st;
+    size_t cap = 4096;
+    if (fstat(fd, &st) == 0 && st.st_size > 0) cap = (size_t)st.st_size + 1;
+    char *buf = (char *)malloc(cap);
+    if (!buf) { close(fd); return 0; }
+    size_t used = 0;
+    for (;;) {
+        if (used + 1 >= cap) {
+            cap *= 2;
+            char *nb = (char *)realloc(buf, cap);
+            if (!nb) { free(buf); close(fd); return 0; }
+            buf = nb;
+        }
+        ssize_t n = read(fd, buf + used, cap - used - 1);
+        if (n <= 0) break;
+        used += (size_t)n;
+    }
+    close(fd);
+    if (require_nonempty && used == 0) { free(buf); return 0; }
+    buf[used] = 0;
+    *out = buf; *outlen = used;
+    return 1;
+}
+static void bf_cache_remove_files(const char *dir) {
+    static const char *files[] = { "mtime", "width", "height", "sixel", "kittyc", "kittyu", "kittyanim", "chafa", "frame", NULL };
+    char path[4608];
+    for (int i = 0; files[i]; i++) {
+        snprintf(path, sizeof(path), "%s%s", dir, files[i]);
+        unlink(path);
+    }
+}
+static uint64_t bf_cache_read_u64(const char *dir, const char *name, uint64_t def) {
+    uint64_t v = def;
+    if (!bf_cache_read_data(dir, name, &v, sizeof(v))) return def;
+    return v;
+}
+static uint32_t bf_cache_read_u32(const char *dir, const char *name, uint32_t def) {
+    uint32_t v = def;
+    if (!bf_cache_read_data(dir, name, &v, sizeof(v))) return def;
+    return v;
+}
+static int32_t bf_cache_read_i32(const char *dir, const char *name, int32_t def) {
+    int32_t v = def;
+    if (!bf_cache_read_data(dir, name, &v, sizeof(v))) return def;
+    return v;
+}
+static unsigned int bf_chafa_cache_max_width(const char *data, size_t len, unsigned width_floor, unsigned pad_left) {
+    unsigned maxw = width_floor;
+    size_t i = 0;
+    while (i <= len) {
+        unsigned linew = pad_left;
+        while (i < len) {
+            unsigned char b = (unsigned char)data[i];
+            if (b == '\n') { i++; break; }
+            if (b == '\r' && i + 1 < len && data[i+1] == '\n') { i += 2; break; }
+            if (b == '\t') { linew += 4; i++; continue; }
+            if (b == 0x1b && i + 1 < len && data[i+1] == '[') {
+                size_t j = i + 2;
+                while (j < len && ((data[j] >= '0' && data[j] <= '9') || data[j] == ';')) j++;
+                if (j < len) { i = j + 1; continue; }
+            }
+            if (b < 0x80) { linew += 1; i++; continue; }
+            unsigned bytes = (b & 0xE0) == 0xC0 ? 2 : (b & 0xF0) == 0xE0 ? 3 : (b & 0xF8) == 0xF0 ? 4 : 0;
+            if (bytes && i + bytes <= len) {
+                uint32_t cp = (uint32_t)(b & ((1U << (8 - bytes)) - 1));
+                for (unsigned k = 1; k < bytes; k++) cp = (cp << 6) | (uint32_t)((unsigned char)data[i+k] & 0x3F);
+                int w = bf_mk_wcwidth(cp);
+                if (w > 0) linew += (unsigned)w;
+                i += bytes;
+            } else { linew += 1; i++; }
+        }
+        if (linew > maxw) maxw = linew;
+        if (i >= len) break;
+    }
+    return maxw;
+}
+
 /* kind: 0 sixel, 1 kitty */
 int bf_logo_image_slow(int kind, const char *source, unsigned int width_chars, unsigned int height_chars,
         int position, unsigned int pad_left, unsigned int pad_right, unsigned int pad_top,
-        int show_errors, const char *start_seq, char *out_state, unsigned long state_cap) {
+        int show_errors, const char *start_seq, int cache_mode, long animation_frame, char *out_state, unsigned long state_cap) {
     if (out_state && state_cap) out_state[0] = 0;
     double char_w = 0.0, char_h = 0.0;
     if (!bf_logo_get_char_dims(&char_w, &char_h)) {
@@ -2549,12 +3065,156 @@ int bf_logo_image_slow(int kind, const char *source, unsigned int width_chars, u
         if (show_errors) fputs("Logo: Querying realpath of the image source failed\n", stderr);
         return 0;
     }
+    char cache_dir[4608];
+    int cache_dir_ok = bf_cache_dir_build(cache_dir, sizeof(cache_dir), real_src, pix_w, pix_h);
+    uint64_t source_mtime = bf_cache_mtime(source);
+    int source_unchanged = 0;
+    if (cache_mode != 0 && cache_dir_ok && cache_mode == 1 && source_mtime != 0) {
+        if (bf_cache_read_u64(cache_dir, "mtime", 0) == source_mtime) {
+            source_unchanged = 1;
+            if (kind == 1 && animation_frame == 0) {
+                char *kdata = NULL; size_t klen = 0;
+                int served = 0;
+                if (bf_cache_read_blob(cache_dir, "kittyanim", &kdata, &klen, 1)) {
+                    uint32_t aw = 0, ah = 0, fc = 0; int32_t lc = -1;
+                    BfKittyFrameInfo *fr = NULL; const char *pl = NULL; size_t pllen = 0;
+                    if (bf_parse_kitty_anim(kdata, klen, &aw, &ah, &fc, &lc, &fr, &pl, &pllen)) {
+                        uint32_t cw = width_chars; if (cw == 0) cw = bf_cache_read_u32(cache_dir, "width", 0);
+                        uint32_t ch = height_chars; if (ch == 0) ch = bf_cache_read_u32(cache_dir, "height", 0);
+                        if (cw != 0 && ch != 0) {
+                            char *emitted = NULL; size_t elen = 0;
+                            bf_emit_kitty_animation(&emitted, &elen, aw, ah, fc, lc, fr, pl, bf_kitty_image_id());
+                            int rpos = bf_logo_resolve_auto_pos(position, cw, pad_left, pad_right);
+                            unsigned int logo_height = ch + pad_top - 1;
+                            char *padding_top = NULL;
+                            if (pad_top) {
+                                padding_top = (char *)malloc(pad_top + 1);
+                                memset(padding_top, '\n', pad_top);
+                                padding_top[pad_top] = 0;
+                            }
+                            unsigned int ow = 0, oh = 0;
+                            bf_logo_result_write(start_seq, padding_top, rpos, pad_left, pad_right, cw, logo_height, (const unsigned char *)emitted, elen, &ow, &oh);
+                            bf_state_write(out_state, state_cap, ow, oh, 0);
+                            free(padding_top); free(emitted); free(fr); free(kdata);
+                            return 1;
+                        }
+                        free(fr);
+                    }
+                    free(kdata);
+                }
+                if (served) return 1;
+                goto skip_still_cache_check;
+            }
+            int32_t cached_frame = bf_cache_read_i32(cache_dir, "frame", 1);
+            if (cached_frame == (int32_t)animation_frame) {
+                uint32_t cw = width_chars;
+                if (cw == 0) cw = bf_cache_read_u32(cache_dir, "width", 0);
+                uint32_t ch = height_chars;
+                if (ch == 0) ch = bf_cache_read_u32(cache_dir, "height", 0);
+                int have_payload = 0;
+                char *cached = NULL; size_t clen = 0;
+                if (cw != 0 && ch != 0) {
+                    if (kind == 0) {
+                        if (bf_cache_read_blob(cache_dir, "sixel", &cached, &clen, 0)) have_payload = 1;
+                    } else {
+                        if (!bf_cache_read_blob(cache_dir, "kittyc", &cached, &clen, 0))
+                            have_payload = bf_cache_read_blob(cache_dir, "kittyu", &cached, &clen, 0);
+                        else have_payload = 1;
+                    }
+                }
+                if (have_payload) {
+                    int rpos = bf_logo_resolve_auto_pos(position, cw, pad_left, pad_right);
+                    unsigned int logo_height = ch + pad_top - 1;
+                    char *padding_top = NULL;
+                    if (pad_top) {
+                        padding_top = (char *)malloc(pad_top + 1);
+                        memset(padding_top, '\n', pad_top);
+                        padding_top[pad_top] = 0;
+                    }
+                    unsigned int ow = 0, oh = 0;
+                    bf_logo_result_write(start_seq, padding_top, rpos, pad_left, pad_right, cw, logo_height, (const unsigned char *)cached, clen, &ow, &oh);
+                    bf_state_write(out_state, state_cap, ow, oh, 0);
+                    free(padding_top); free(cached);
+                    return 1;
+                }
+                free(cached);
+            }
+        }
+    }
+skip_still_cache_check:
+    if (cache_mode != 0 && cache_dir_ok && !source_unchanged) bf_cache_remove_files(cache_dir);
+    int force_static_kitty = 0;
+    if (animation_frame == 0 && kind != 1) {
+        if (show_errors) fputs("Logo: the kitty graphics protocol is the only one that can play an animation\n", stderr);
+        return 0;
+    }
+    if (animation_frame == 0 && kind == 1) {
+        BfAnimFrameBuf *aframes = NULL; unsigned int acount = 0; int32_t aloop = -1;
+        unsigned int apw = pix_w, aph = pix_h;
+        int ares = bf_magick_animation_frames(source, pix_w, pix_h, &aframes, &acount, &aloop, &apw, &aph);
+        if (ares != 0) {
+            if (show_errors) fprintf(stderr, "Logo: %s\n", bf_anim_error(ares));
+            return 0;
+        }
+        BfKittyFrameInfo *finfos = (BfKittyFrameInfo *)calloc(acount, sizeof(BfKittyFrameInfo));
+        char *payload = NULL; size_t plen = 0, pcap = 0;
+        for (unsigned int i = 0; i < acount; i++) {
+            size_t clen = 0; int compressed = 0;
+            unsigned char *cdata = bf_compress_blob_dup(aframes[i].data, aframes[i].len, &clen, &compressed);
+            size_t blen64 = 0;
+            char *b64 = bf_base64_encode(cdata, clen, &blen64);
+            free(cdata);
+            finfos[i].delay_ms = aframes[i].delay_ms;
+            finfos[i].payload_len = (uint32_t)blen64;
+            finfos[i].compressed = (uint8_t)compressed;
+            bf_buf_append(&payload, &plen, &pcap, b64, blen64);
+            free(b64);
+        }
+        char *serialized = NULL; size_t slen = 0;
+        bf_serialize_kitty_anim(&serialized, &slen, apw, aph, acount, aloop, finfos, payload, plen);
+        if (cache_mode != 0 && cache_dir_ok) bf_cache_write_file(cache_dir, "kittyanim", serialized, slen, cache_mode);
+        free(serialized);
+        if (acount == 1) {
+            for (unsigned int i = 0; i < acount; i++) free(aframes[i].data);
+            free(aframes); free(finfos); free(payload);
+            force_static_kitty = 1;
+        } else {
+            unsigned int char_width = (unsigned int)ceil((double)apw / char_w);
+            unsigned int char_height = (unsigned int)ceil((double)aph / char_h);
+            int rpos = bf_logo_resolve_auto_pos(position, char_width, pad_left, pad_right);
+            unsigned int logo_height = char_height + pad_top - 1;
+            char *emitted = NULL; size_t elen = 0;
+            bf_emit_kitty_animation(&emitted, &elen, apw, aph, acount, aloop, finfos, payload, bf_kitty_image_id());
+            if (cache_mode != 0 && cache_dir_ok) {
+                if (width_chars == 0) bf_cache_write_file(cache_dir, "width", &char_width, sizeof(char_width), cache_mode);
+                if (height_chars == 0) bf_cache_write_file(cache_dir, "height", &char_height, sizeof(char_height), cache_mode);
+                bf_cache_write_file(cache_dir, "mtime", &source_mtime, sizeof(source_mtime), cache_mode);
+            }
+            char *padding_top = NULL;
+            if (pad_top) {
+                padding_top = (char *)malloc(pad_top + 1);
+                memset(padding_top, '\n', pad_top);
+                padding_top[pad_top] = 0;
+            }
+            unsigned int ow = 0, oh = 0;
+            bf_logo_result_write(start_seq, padding_top, rpos, pad_left, pad_right, char_width, logo_height, (const unsigned char *)emitted, elen, &ow, &oh);
+            bf_state_write(out_state, state_cap, ow, oh, 0);
+            free(padding_top); free(emitted);
+            for (unsigned int i = 0; i < acount; i++) free(aframes[i].data);
+            free(aframes); free(finfos); free(payload);
+            return 1;
+        }
+    }
     unsigned char *blob = NULL; size_t blen = 0;
     int enc = 0;
     if (kind == 0) {
-        enc = bf_magick_encode(source, "SIXEL", 6, &pix_w, &pix_h, &blob, &blen);
+        enc = animation_frame != 1 ? bf_magick_encode_frame(source, animation_frame, "SIXEL", 6, &pix_w, &pix_h, &blob, &blen) : bf_magick_encode(source, "SIXEL", 6, &pix_w, &pix_h, &blob, &blen);
     } else {
-        enc = bf_magick_encode(source, "RGBA", 5, &pix_w, &pix_h, &blob, &blen);
+        if (animation_frame == 0) {
+            enc = bf_magick_encode(source, "RGBA", 5, &pix_w, &pix_h, &blob, &blen);
+        } else {
+            enc = animation_frame != 1 ? bf_magick_encode_frame(source, animation_frame, "RGBA", 5, &pix_w, &pix_h, &blob, &blen) : bf_magick_encode(source, "RGBA", 5, &pix_w, &pix_h, &blob, &blen);
+        }
         if (enc == 0 && blen != (size_t)pix_w * pix_h * 4) {
             free(blob); blob = NULL;
             if (show_errors) fputs("Logo: Image Magick did not return an RGBA8 buffer\n", stderr);
@@ -2562,10 +3222,11 @@ int bf_logo_image_slow(int kind, const char *source, unsigned int width_chars, u
         }
     }
     if (enc != 0) {
-        if (show_errors) fprintf(stderr, "Logo: %s\n", enc == 1 ? "Image Magick library not found" : "Failed to load / convert the image source");
+        if (show_errors) fprintf(stderr, "Logo: %s\n", bf_anim_error(enc));
         if (blob) free(blob);
         return 0;
     }
+    (void)force_static_kitty;
     unsigned int char_width = (unsigned int)ceil((double)pix_w / char_w);
     unsigned int char_height = (unsigned int)ceil((double)pix_h / char_h);
     position = bf_logo_resolve_auto_pos(position, char_width, pad_left, pad_right);
@@ -2583,6 +3244,14 @@ int bf_logo_image_slow(int kind, const char *source, unsigned int width_chars, u
             return 0;
         }
         unsigned int ow = 0, oh = 0;
+        if (cache_mode != 0 && cache_dir_ok) {
+            bf_cache_write_file(cache_dir, "sixel", blob, blen, cache_mode);
+            if (width_chars == 0) bf_cache_write_file(cache_dir, "width", &char_width, sizeof(char_width), cache_mode);
+            if (height_chars == 0) bf_cache_write_file(cache_dir, "height", &char_height, sizeof(char_height), cache_mode);
+            int32_t fr = (int32_t)animation_frame;
+            bf_cache_write_file(cache_dir, "frame", &fr, sizeof(fr), cache_mode);
+            bf_cache_write_file(cache_dir, "mtime", &source_mtime, sizeof(source_mtime), cache_mode);
+        }
         bf_logo_result_write(start_seq, padding_top, position, pad_left, pad_right, char_width, logo_height, blob, blen, &ow, &oh);
         bf_state_write(out_state, state_cap, ow, oh, 0);
         free(padding_top); free(blob);
@@ -2632,6 +3301,14 @@ int bf_logo_image_slow(int kind, const char *source, unsigned int width_chars, u
     }
     fflush(m);
     unsigned int ow = 0, oh = 0;
+    if (cache_mode != 0 && cache_dir_ok) {
+        bf_cache_write_file(cache_dir, compressed ? "kittyc" : "kittyu", res, reslen, cache_mode);
+        if (width_chars == 0) bf_cache_write_file(cache_dir, "width", &char_width, sizeof(char_width), cache_mode);
+        if (height_chars == 0) bf_cache_write_file(cache_dir, "height", &char_height, sizeof(char_height), cache_mode);
+        int32_t fr = (int32_t)animation_frame;
+        bf_cache_write_file(cache_dir, "frame", &fr, sizeof(fr), cache_mode);
+        bf_cache_write_file(cache_dir, "mtime", &source_mtime, sizeof(source_mtime), cache_mode);
+    }
     bf_logo_result_write(start_seq, padding_top, position, pad_left, pad_right, char_width, logo_height, (const unsigned char *)res, reslen, &ow, &oh);
     bf_state_write(out_state, state_cap, ow, oh, 0);
     fclose(m); free(res); free(padding_top); free(b64);
@@ -2694,7 +3371,7 @@ static int bf_chafa_load(void) {
 int bf_logo_chafa_render(const char *source, unsigned int width_chars, unsigned int height_chars,
         int position, unsigned int pad_left, unsigned int pad_right, unsigned int pad_top,
         int show_errors, int fg_only, const char *symbols, long canvas_mode, long color_space, long dither_mode,
-        char *out_state, unsigned long state_cap) {
+        int cache_mode, long animation_frame, int is_auto_type, char *out_state, unsigned long state_cap) {
     (void)pad_top;
     if (out_state && state_cap) out_state[0] = 0;
     if (bf_chafa_payload) { free(bf_chafa_payload); bf_chafa_payload = NULL; bf_chafa_payload_len = 0; }
@@ -2710,10 +3387,42 @@ int bf_logo_chafa_render(const char *source, unsigned int width_chars, unsigned 
         if (show_errors) fputs("Logo: Querying realpath of the image source failed\n", stderr);
         return 0;
     }
+    char cache_dir[4608];
+    int cache_dir_ok = bf_cache_dir_build(cache_dir, sizeof(cache_dir), real_src, pix_w, pix_h);
+    uint64_t source_mtime = bf_cache_mtime(source);
+    int source_unchanged = 0;
+    if (cache_mode != 0 && cache_dir_ok && cache_mode == 1 && source_mtime != 0) {
+        if (bf_cache_read_u64(cache_dir, "mtime", 0) == source_mtime) {
+            source_unchanged = 1;
+            int32_t cached_frame = bf_cache_read_i32(cache_dir, "frame", 1);
+            if (cached_frame == (int32_t)animation_frame) {
+                char *cached = NULL; size_t clen = 0;
+                if (bf_cache_read_blob(cache_dir, "chafa", &cached, &clen, 1)) {
+                    bf_chafa_payload_len = clen;
+                    bf_chafa_payload = (char *)malloc(clen + 1);
+                    memcpy(bf_chafa_payload, cached, clen);
+                    bf_chafa_payload[clen] = 0;
+                    int rpos = position;
+                    if (position == 3) {
+                        unsigned maxw = bf_chafa_cache_max_width(cached, clen, width_chars, pad_left);
+                        rpos = bf_logo_resolve_auto_pos(3, maxw, 0, pad_right);
+                    }
+                    if (out_state && state_cap) snprintf(out_state, state_cap, "%d", rpos);
+                    free(cached);
+                    return 1;
+                }
+            }
+        }
+    }
+    if (cache_mode != 0 && cache_dir_ok && !source_unchanged) bf_cache_remove_files(cache_dir);
+    if (animation_frame == 0) {
+        if (show_errors) fputs("Logo: the kitty graphics protocol is the only one that can play an animation\n", stderr);
+        return 0;
+    }
     unsigned char *blob = NULL; size_t blen = 0;
-    int enc = bf_magick_encode(source, "RGBA", 5, &pix_w, &pix_h, &blob, &blen);
+    int enc = animation_frame != 1 ? bf_magick_encode_frame(source, animation_frame, "RGBA", 5, &pix_w, &pix_h, &blob, &blen) : bf_magick_encode(source, "RGBA", 5, &pix_w, &pix_h, &blob, &blen);
     if (enc != 0) {
-        if (show_errors) fprintf(stderr, "Logo: %s\n", enc == 1 ? "Image Magick library not found" : "Failed to load / convert the image source");
+        if (show_errors) fprintf(stderr, "Logo: %s\n", bf_anim_error(enc));
         if (blob) free(blob);
         return 0;
     }
@@ -2758,6 +3467,12 @@ int bf_logo_chafa_render(const char *source, unsigned int width_chars, unsigned 
     bf_chafa_symbol_map_unref(symbol_map);
     free(blob);
     if (!bf_chafa_payload) return 0;
+    if (cache_mode != 0 && cache_dir_ok) {
+        bf_cache_write_file(cache_dir, "chafa", bf_chafa_payload, bf_chafa_payload_len, cache_mode);
+        int32_t fr = (int32_t)animation_frame;
+        bf_cache_write_file(cache_dir, "frame", &fr, sizeof(fr), cache_mode);
+        bf_cache_write_file(cache_dir, "mtime", &source_mtime, sizeof(source_mtime), cache_mode);
+    }
     if (out_state && state_cap) snprintf(out_state, state_cap, "%d", position);
     return 1;
 }

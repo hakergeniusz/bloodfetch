@@ -378,6 +378,10 @@ fn builtin_logo_lookup(name: str, small: bool) -> Option<Logo> needs { Gio, std.
     try_logo_by_name(name)
 }
 
+fn logo_cache_code(mode: str) -> i64 {
+    if mode == "false" { 0 } else if mode == "regen" { 2 } else { 1 }
+}
+
 fn logo_position_code(pos: str) -> i64 {
     if pos == "left" { 0 } else if pos == "top" { 1 } else if pos == "right" { 2 } else { 3 }
 }
@@ -702,7 +706,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
                 if opts.show_errors { std.sys.Stdio.eprintln("Logo: Image logo is not supported in terminal multiplexers") };
                 .Some(chafa_fallback_logo(opts))
             } else {
-                let (ok, payload, pos) = logo_chafa_render(resolved, opts.logo_width ?? 0, opts.logo_height ?? 0, logo_position_code(opts.logo_position.clone()), opts.logo_padding_left, opts.logo_padding_right, opts.logo_padding_top, opts.show_errors, opts.chafa_fg_only, opts.chafa_symbols.clone(), opts.chafa_canvas_mode, opts.chafa_color_space, opts.chafa_dither_mode)
+                let (ok, payload, pos) = logo_chafa_render(resolved, opts.logo_width ?? 0, opts.logo_height ?? 0, logo_position_code(opts.logo_position.clone()), opts.logo_padding_left, opts.logo_padding_right, opts.logo_padding_top, opts.show_errors, opts.chafa_fg_only, opts.chafa_symbols.clone(), opts.chafa_canvas_mode, opts.chafa_color_space, opts.chafa_dither_mode, logo_cache_code(opts.logo_cache.clone()), opts.logo_animation_frame, false)
                 if ok {
                     if pos == 0 { opts.logo_position = "left".clone() } else if pos == 1 { opts.logo_position = "top".clone() } else if pos == 2 { opts.logo_position = "right".clone() };
                     let lg = chafa_logo_from_payload(payload, opts.bright_color, opts.logo_padding_left, opts.logo_position != "right", false)
@@ -727,7 +731,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
                 .Some(logo_for(fallback_os.id, fallback_os.name))
             } else {
                 let kind: i64 = if opts.logo_type == "sixel" { 0 } else { 1 }
-                let (ok, w0, h0) = logo_image_slow(kind, resolved, opts.logo_width ?? 0, opts.logo_height ?? 0, logo_position_code(opts.logo_position.clone()), opts.logo_padding_left, opts.logo_padding_right, opts.logo_padding_top, opts.show_errors, start_sequence(opts))
+                let (ok, w0, h0) = logo_image_slow(kind, resolved, opts.logo_width ?? 0, opts.logo_height ?? 0, logo_position_code(opts.logo_position.clone()), opts.logo_padding_left, opts.logo_padding_right, opts.logo_padding_top, opts.show_errors, start_sequence(opts), logo_cache_code(opts.logo_cache.clone()), opts.logo_animation_frame)
                 if ok {
                     image_mode = true
                     image_w = w0
@@ -885,7 +889,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
                             } else if (fl0 & 4) != 0 { image_start_emitted = true }
                         };
                         if !done && kitty_sup {
-                            let (ok, w0, h0) = logo_image_slow(1, resolved.clone(), opts.logo_width ?? 0, opts.logo_height ?? 0, logo_position_code(opts.logo_position.clone()), opts.logo_padding_left, opts.logo_padding_right, opts.logo_padding_top, false, start_sequence(opts))
+                            let (ok, w0, h0) = logo_image_slow(1, resolved.clone(), opts.logo_width ?? 0, opts.logo_height ?? 0, logo_position_code(opts.logo_position.clone()), opts.logo_padding_left, opts.logo_padding_right, opts.logo_padding_top, false, start_sequence(opts), logo_cache_code(opts.logo_cache.clone()), opts.logo_animation_frame)
                             if ok {
                                 image_mode = true
                                 image_w = w0
@@ -897,7 +901,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
                             }
                         };
                         if !done && !kitty_sup {
-                            let (ok, payload, pos) = logo_chafa_render(resolved.clone(), opts.logo_width ?? 0, opts.logo_height ?? 0, logo_position_code(opts.logo_position.clone()), opts.logo_padding_left, opts.logo_padding_right, opts.logo_padding_top, false, opts.chafa_fg_only, opts.chafa_symbols.clone(), opts.chafa_canvas_mode, opts.chafa_color_space, opts.chafa_dither_mode)
+                            let (ok, payload, pos) = logo_chafa_render(resolved.clone(), opts.logo_width ?? 0, opts.logo_height ?? 0, logo_position_code(opts.logo_position.clone()), opts.logo_padding_left, opts.logo_padding_right, opts.logo_padding_top, false, opts.chafa_fg_only, opts.chafa_symbols.clone(), opts.chafa_canvas_mode, opts.chafa_color_space, opts.chafa_dither_mode, logo_cache_code(opts.logo_cache.clone()), opts.logo_animation_frame, true)
                             if ok {
                                 if pos == 0 { opts.logo_position = "left".clone() } else if pos == 1 { opts.logo_position = "top".clone() } else if pos == 2 { opts.logo_position = "right".clone() };
                                 let lg = chafa_logo_from_payload(payload, opts.bright_color, opts.logo_padding_left, opts.logo_position != "right", true)

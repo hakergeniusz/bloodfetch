@@ -37,8 +37,8 @@ pub extern service Gio {
     fn logo_resolve_path(source: std.ffi.CStr, out: [u8]) -> i32 = "bf_logo_resolve_path"
     fn logo_raw_print(source: std.ffi.CStr, width: u32, height: u32, position: i32, pad_left: u32, pad_right: u32, pad_top: u32, show_errors: i32, out_state: [u8]) -> i32 = "bf_logo_raw_print"
     fn logo_image_simple(kind: i32, source: std.ffi.CStr, width: u32, height: u32, preserve_aspect: i32, position: i32, pad_left: u32, pad_right: u32, pad_top: u32, show_errors: i32, start_seq: std.ffi.CStr, out_state: [u8]) -> i32 = "bf_logo_image_simple"
-    fn logo_image_slow(kind: i32, source: std.ffi.CStr, width: u32, height: u32, position: i32, pad_left: u32, pad_right: u32, pad_top: u32, show_errors: i32, start_seq: std.ffi.CStr, out_state: [u8]) -> i32 = "bf_logo_image_slow"
-    fn logo_chafa_render(source: std.ffi.CStr, width: u32, height: u32, position: i32, pad_left: u32, pad_right: u32, pad_top: u32, show_errors: i32, fg_only: i32, symbols: std.ffi.CStr, canvas_mode: i64, color_space: i64, dither_mode: i64, out_state: [u8]) -> i32 = "bf_logo_chafa_render"
+    fn logo_image_slow(kind: i32, source: std.ffi.CStr, width: u32, height: u32, position: i32, pad_left: u32, pad_right: u32, pad_top: u32, show_errors: i32, start_seq: std.ffi.CStr, cache_mode: i32, animation_frame: i64, out_state: [u8]) -> i32 = "bf_logo_image_slow"
+    fn logo_chafa_render(source: std.ffi.CStr, width: u32, height: u32, position: i32, pad_left: u32, pad_right: u32, pad_top: u32, show_errors: i32, fg_only: i32, symbols: std.ffi.CStr, canvas_mode: i64, color_space: i64, dither_mode: i64, cache_mode: i32, animation_frame: i64, is_auto_type: i32, out_state: [u8]) -> i32 = "bf_logo_chafa_render"
     fn logo_payload_len() -> i64 = "bf_logo_payload_len"
     fn logo_payload_copy(offset: i64, out: [u8]) -> i32 = "bf_logo_payload_copy"
     fn display_width(s: std.ffi.CStr, len: u64) -> i64 = "bf_display_width"
@@ -452,12 +452,12 @@ priv fn logo_image_simple(kind: i64, source: str, width: u64, height: u64, prese
 
 
 
-pub fn logo_image_slow(kind: i64, source: str, width: u64, height: u64, position: i64, pad_left: u64, pad_right: u64, pad_top: u64, show_errors: bool, start_seq: str) -> (bool, u64, u64) needs { Gio, std.mem.Arena } {
+priv fn logo_image_slow(kind: i64, source: str, width: u64, height: u64, position: i64, pad_left: u64, pad_right: u64, pad_top: u64, show_errors: bool, start_seq: str, cache_mode: i64, animation_frame: i64) -> (bool, u64, u64) needs { Gio, std.mem.Arena } {
     let buf = "".clone()
     let csrc = try { std.ffi.CStr.from_str(source)? } catch { std.Malformed { .. } => return (false, 0, 0) }
     let cstart = try { std.ffi.CStr.from_str(start_seq)? } catch { std.Malformed { .. } => c"" }
     let out: [u8] = [0u8; 64u64]
-    let ok = Gio.logo_image_slow(kind.to_i32(), csrc, width.to_u32(), height.to_u32(), position.to_i32(), pad_left.to_u32(), pad_right.to_u32(), pad_top.to_u32(), if show_errors { 1 } else { 0 }, cstart, out)
+    let ok = Gio.logo_image_slow(kind.to_i32(), csrc, width.to_u32(), height.to_u32(), position.to_i32(), pad_left.to_u32(), pad_right.to_u32(), pad_top.to_u32(), if show_errors { 1 } else { 0 }, cstart, cache_mode.to_i32(), animation_frame, out)
     if ok == 0 { return (false, 0, 0) }
     let len: u64 = 0
     while len < out.len() && out[len] != 0 { len += 1 }
@@ -469,14 +469,14 @@ pub fn logo_image_slow(kind: i64, source: str, width: u64, height: u64, position
     (true, w, h)
 }
 
-priv fn logo_chafa_render(source: str, width: u64, height: u64, position: i64, pad_left: u64, pad_right: u64, pad_top: u64, show_errors: bool, fg_only: bool, symbols: str, canvas_mode: Option<u64>, color_space: Option<u64>, dither_mode: Option<u64>) -> (bool, str, i64) needs { Gio, std.mem.Arena } {
+priv fn logo_chafa_render(source: str, width: u64, height: u64, position: i64, pad_left: u64, pad_right: u64, pad_top: u64, show_errors: bool, fg_only: bool, symbols: str, canvas_mode: Option<u64>, color_space: Option<u64>, dither_mode: Option<u64>, cache_mode: i64, animation_frame: i64, is_auto_type: bool) -> (bool, str, i64) needs { Gio, std.mem.Arena } {
     let csrc = try { std.ffi.CStr.from_str(source)? } catch { std.Malformed { .. } => return (false, "".clone(), 0) }
     let csym = try { std.ffi.CStr.from_str(symbols)? } catch { std.Malformed { .. } => c"" }
     let out: [u8] = [0u8; 64u64]
     let cm = if canvas_mode is .Some(v) { v.to_i64() } else { -1 }
     let cs = if color_space is .Some(v) { v.to_i64() } else { -1 }
     let dm = if dither_mode is .Some(v) { v.to_i64() } else { -1 }
-    let ok = Gio.logo_chafa_render(csrc, width.to_u32(), height.to_u32(), position.to_i32(), pad_left.to_u32(), pad_right.to_u32(), pad_top.to_u32(), if show_errors { 1 } else { 0 }, if fg_only { 1 } else { 0 }, csym, cm, cs, dm, out)
+    let ok = Gio.logo_chafa_render(csrc, width.to_u32(), height.to_u32(), position.to_i32(), pad_left.to_u32(), pad_right.to_u32(), pad_top.to_u32(), if show_errors { 1 } else { 0 }, if fg_only { 1 } else { 0 }, csym, cm, cs, dm, cache_mode.to_i32(), animation_frame, if is_auto_type { 1 } else { 0 }, out)
     if ok == 0 { return (false, "".clone(), 0) }
     let slen: u64 = 0
     while slen < out.len() && out[slen] != 0 { slen += 1 }
