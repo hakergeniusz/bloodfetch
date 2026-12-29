@@ -314,6 +314,57 @@ screenfetch.jsonc
     "${text}\n"
 }
 
+fn make_spin_logo(opts: Options, angle: f64) -> Option<Logo> needs { std.sys.Fs, Gio, std.mem.Arena } {
+    let os = detect_os()
+    let src0 = if opts.logo_name.len() == 0 || std.text.ascii_lower_str(opts.logo_name.clone()) == "auto" { os.id.clone() } else { opts.logo_name.clone() }
+    let payload = logo_template_lookup(src0.clone())
+    if payload.len() == 0 {
+        .Some(logo_for(os.id, os.name))
+    } else {
+        let nl_s = try { payload.find("\n")? } catch { std.NotFound { .. } => payload.len() }
+        let head_s = payload[0..nl_s].clone()
+        let hp = head_s.split("\t")
+        let colors: Vec<str> = Vec.new()
+        let ci: u64 = 1
+        while ci < hp.len() {
+            colors.push(hp[ci].clone())
+            ci += 1
+        };
+        for pair in opts.logo_colors { if pair.0 < colors.len() { colors[pair.0] = pair.1.clone() } };
+        let art_text = if nl_s < payload.len() { payload[nl_s + 1..payload.len()].clone() } else { "".clone() }
+        let art_opt = spin_art_parse(art_text, colors)
+        if art_opt is .None {
+            .Some(logo_for(os.id, os.name))
+        } else {
+            let art = art_opt ?? SpinArt { width: 0, height: 0, glyphs: Vec.new(), colors: Vec.new(), palette: Vec.new() }
+            let draw_opt = spin_draw(art, angle, opts.spin_tilt, !opts.color, opts.bright_color, opts.watch_interval > 0)
+            if draw_opt is .None {
+                .Some(logo_for(os.id, os.name))
+            } else {
+                let draw = draw_opt ?? SpinDraw { ansi: "", width: 0, height: 0 }
+                let ansi_lines = draw.ansi.split("\n")
+                let lines: Vec<str> = Vec.new()
+                let colored: Vec<str> = Vec.new()
+                if opts.color {
+                    let cls = spin_ansi_colored_lines(draw.ansi.clone(), opts.bright_color)
+                    for cl in cls { colored.push(cl.clone()) }
+                };
+                for al in ansi_lines { lines.push(spin_strip_ansi(al)) };
+                let det = logo_color_lookup(src0.clone())
+                let kc = "36".clone()
+                let tc = "36".clone()
+                if det.len() > 0 {
+                    let dn = try { det.find("\n")? } catch { std.NotFound { .. } => det.len() }
+                    let dh = det[0..dn].clone()
+                    let dhp = dh.split("\t")
+                    if dhp.len() >= 2 { kc = dhp[0].clone(); tc = dhp[1].clone() }
+                };
+                .Some(Logo { lines, colored_lines: colored, key_color: kc, title_color: tc, source_name: "".clone(), raw_lines: false })
+            }
+        }
+    }
+}
+
 fn collect_text_rows(modules: Vec<str>, opts: Options, cache: DesktopCache) -> (Vec<Row>, Options) needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
     let o = opts.clone()
     let all_rows: Vec<Row> = Vec.new()
@@ -539,7 +590,9 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
     opts.color = use_color
     let raw_logo_prefix = "".clone()
     let logo_opt: Option<Logo> = if opts.logo {
-        if opts.logo_type == "chafa" {
+        if opts.logo_type == "spin" {
+            make_spin_logo(opts, opts.spin_angle)
+        } else if opts.logo_type == "chafa" {
             let os = detect_os()
             let lg = logo_for(os.id, os.name)
             let pal = logo_template_palette(os.id.clone())
@@ -664,17 +717,26 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
         start = "${start}\x1b[?1049h\x1b[H"
         let _ = write_text(start)
         let first = true
+        let spin_cur = opts.spin_angle
+        let spin_step = if opts.spin_speed_per_round != 0.0 {
+            (360.0 / opts.spin_speed_per_round * opts.watch_interval.to_f64() / 1000.0)
+        } else if opts.spin_speed_per_frame != 0.0 { opts.spin_speed_per_frame } else { 10.0 };
         while true {
             let cache_round: DesktopCache = if needs_desktop(modules) { prepare_desktop() } else { empty_desktop() }
             let round_in = opts.clone()
             let (all_rows, round_opts) = collect_text_rows(modules, round_in, cache_round)
-            let round_text = render_watch_round(all_rows, round_opts, logo_opt.clone(), first)
+            let is_spin_watch = opts.logo_type == "spin" && opts.logo
+            let round_logo: Option<Logo> = if is_spin_watch { make_spin_logo(round_opts, spin_cur) } else { logo_opt.clone() }
+            let round_first = if is_spin_watch { true } else { first }
+            let round_text = render_watch_round(all_rows, round_opts, round_logo, round_first)
             let _ = write_text(round_text)
             let _ = write_text("\x1b[J")
             let stopped = watch_pause(opts.watch_interval)
             if stopped { break };
             let _ = write_text("\x1b[H")
             first = false
+            spin_cur = spin_cur + spin_step
+            if spin_cur >= 360.0 { spin_cur = spin_cur % 360.0 }
         };
         let cleanup = ""
         if opts.color && opts.disable_linewrap { cleanup = "${cleanup}\x1b[?7h" }

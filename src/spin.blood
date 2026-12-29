@@ -1,0 +1,567 @@
+namespace bloodfetch
+
+const SPIN_CELL_ASPECT: f32 = 0.5
+const SPIN_CAMERA_RADII: f32 = 4.0
+const SPIN_DEFAULT_DEGREES: f32 = 10.0
+const SPIN_PI: f32 = 3.1415927
+
+pub struct SpinArt {
+    pub width: u64
+    pub height: u64
+    pub glyphs: Vec<u32>
+    pub colors: Vec<u8>
+    pub palette: Vec<str>
+}
+
+pub struct SpinFrame {
+    pub width: u64
+    pub height: u64
+    pub glyphs: Vec<u32>
+    pub colors: Vec<u8>
+}
+
+pub struct SpinGeometry {
+    pub hx: f32
+    pub hy: f32
+    pub hz: f32
+    pub camera: f32
+    pub focal: f32
+}
+
+pub struct SpinDraw {
+    pub ansi: str
+    pub width: u64
+    pub height: u64
+}
+
+fn spin_utf8_decode(text: str, pos: u64) -> (u32, u64) {
+    let b0 = text.byte(pos)
+    if b0 < 0x80 { return (b0.to_u32(), pos + 1) }
+    let length: u64 = 0
+    let glyph: u32 = 0
+    if (b0 & 0xE0) == 0xC0 { length = 2; glyph = (b0 & 0x1F).to_u32() }
+    else if (b0 & 0xF0) == 0xE0 { length = 3; glyph = (b0 & 0x0F).to_u32() }
+    else if (b0 & 0xF8) == 0xF0 { length = 4; glyph = (b0 & 0x07).to_u32() }
+    else { return (63u32, pos + 1) };
+    for i in 1..length {
+        if pos + i >= text.len() { return (63u32, pos + i) }
+        let b = text.byte(pos + i)
+        if (b & 0xC0) != 0x80 { return (63u32, pos + i) }
+        glyph = (glyph << 6) | (b & 0x3F).to_u32()
+    };
+    (glyph, pos + length)
+}
+
+fn spin_glyph_blank(glyph: u32) -> bool {
+    glyph <= 32 || glyph == 0x7F || glyph == 0xA0 || glyph == 0x2800
+}
+
+fn spin_palette_add(mut palette: Vec<str>, params: str) -> u8 {
+    if params.len() == 0 || params == "0" { return 0 }
+    let i = 10
+    while i < palette.len() {
+        if palette[i] == params { return i.to_u8() }
+        i += 1
+    };
+    if palette.len() >= 32 { return 0 };
+    palette.push(params.clone())
+    (palette.len() - 1).to_u8()
+}
+
+fn spin_art_walk(text: str, fill: bool, mut glyphs: Vec<u32>, mut colors: Vec<u8>, art_width: u64, mut palette: Vec<str>) -> (u64, u64) {
+    let row: u64 = 0
+    let col: u64 = 0
+    let width: u64 = 0
+    let color: u8 = 1
+    let p: u64 = 0
+    while p < text.len() {
+        let c = text.byte(p)
+        if c == '\r' {
+            p += 1
+        } else if c == '\n' {
+            if col > width { width = col };
+            row += 1
+            col = 0
+            p += 1
+        } else if c == '\t' {
+            col += 4
+            p += 1
+        } else if c == 0x1b {
+            if p + 1 < text.len() && text.byte(p + 1) == '[' {
+                let params = p + 2
+                let end = params
+                while end < text.len() {
+                    let b = text.byte(end)
+                    if (b >= '0' && b <= '9') || b == ';' { end += 1 } else { break }
+                };
+                let at_end = end >= text.len()
+                if !at_end && text.byte(end) == 'm' && fill {
+                    color = spin_palette_add(mut palette, text[params..end].clone())
+                };
+                p = if at_end { end } else { end + 1 }
+            } else {
+                p += 1
+            }
+        } else if c == '$' {
+            if p + 1 < text.len() && text.byte(p + 1) >= '1' && text.byte(p + 1) <= '9' {
+                color = text.byte(p + 1) - '0'
+                p += 2
+                continue
+            };
+            if p + 1 < text.len() && text.byte(p + 1) == '$' { p += 1 };
+            let (glyph, np) = spin_utf8_decode(text, p)
+            p = np
+            if fill && !spin_glyph_blank(glyph) {
+                let index = row * art_width + col
+                if index < glyphs.len() { glyphs[index] = glyph; colors[index] = color }
+            };
+            col += 1
+        } else {
+            let (glyph, np) = spin_utf8_decode(text, p)
+            p = np
+            if fill && !spin_glyph_blank(glyph) {
+                let index = row * art_width + col
+                if index < glyphs.len() { glyphs[index] = glyph; colors[index] = color }
+            };
+            col += 1
+        }
+    };
+    if col > width { width = col };
+    if col > 0 { row += 1 };
+    (width, row)
+}
+
+fn spin_art_crop(art: SpinArt) -> Option<SpinArt> {
+    let min_x = u64.MAX
+    let min_y = u64.MAX
+    let max_x: u64 = 0
+    let max_y: u64 = 0
+    let i: u64 = 0
+    while i < art.height * art.width {
+        if art.glyphs[i] != 0 {
+            let x = i % art.width
+            let y = i / art.width
+            if x < min_x { min_x = x };
+            if x > max_x { max_x = x };
+            if y < min_y { min_y = y };
+            if y > max_y { max_y = y }
+        };
+        i += 1
+    };
+    if min_x == u64.MAX { return .None };
+    let width = max_x - min_x + 1
+    let height = max_y - min_y + 1
+    if width == art.width && height == art.height { return .Some(art.clone()) };
+    let glyphs: Vec<u32> = Vec.new()
+    let colors: Vec<u8> = Vec.new()
+    let y: u64 = 0
+    while y < height {
+        let x: u64 = 0
+        while x < width {
+            let idx = (min_y + y) * art.width + min_x + x
+            glyphs.push(art.glyphs[idx])
+            colors.push(art.colors[idx])
+            x += 1
+        };
+        y += 1
+    };
+    .Some(SpinArt { width, height, glyphs, colors, palette: art.palette.clone() })
+}
+
+pub fn spin_art_parse(text: str, colors: Vec<str>) -> Option<SpinArt> {
+    let palette: Vec<str> = Vec.new()
+    palette.push("".clone())
+    let slots = if colors.len() < 9 { colors.len() } else { 9 }
+    let i: u64 = 0
+    while i < slots { palette.push(colors[i].clone()); i += 1 };
+    while palette.len() < 10 { palette.push("".clone()) };
+    let scratch: Vec<str> = Vec.new()
+    let g0: Vec<u32> = Vec.new()
+    let c0: Vec<u8> = Vec.new()
+    let (width, height) = spin_art_walk(text.clone(), false, mut g0, mut c0, 0, mut scratch)
+    if width == 0 || height == 0 { return .None };
+    let glyphs: Vec<u32> = Vec.new()
+    let colors_v: Vec<u8> = Vec.new()
+    let n = width * height
+    let j: u64 = 0
+    while j < n { glyphs.push(0u32); colors_v.push(0u8); j += 1 };
+    let _ = spin_art_walk(text.clone(), true, mut glyphs, mut colors_v, width, mut palette)
+    let art = SpinArt { width, height, glyphs, colors: colors_v, palette }
+    spin_art_crop(art)
+}
+
+fn spin_geometry(art: SpinArt) -> SpinGeometry {
+    let hx = art.width.to_f32() * SPIN_CELL_ASPECT * 0.5
+    let hy = art.height.to_f32() * 0.5
+    let h = if hx > hy { hx } else { hy }
+    let hz = if 0.3 > h * 0.055 { 0.3 } else { h * 0.055 }
+    let radius = std.f32.sqrt(hx * hx + hy * hy + hz * hz)
+    let camera = radius * SPIN_CAMERA_RADII
+    let focal = camera - hz
+    SpinGeometry { hx, hy, hz, camera, focal }
+}
+
+fn spin_rot_matrix(yaw: f32, tilt: f32) -> ([f32; 9], [f32; 9]) {
+    let cy = std.f32.cos(yaw)
+    let sy = std.f32.sin(yaw)
+    let cx = std.f32.cos(tilt)
+    let sx = std.f32.sin(tilt)
+    let m: [f32; 9] = [cy, 0.0, sy, sx * sy, cx, -sx * cy, -cx * sy, sx, cx * cy]
+    let inv: [f32; 9] = [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]
+    (m, inv)
+}
+
+fn spin_mirror_glyph(glyph: u32) -> u32 {
+    let pairs: [(u32, u32); 23] = [
+        (47, 92), (40, 41), (91, 93), (123, 125), (60, 62), (98, 100), (112, 113),
+        (0x258C, 0x2590), (0x2598, 0x259D), (0x2596, 0x2597), (0x259B, 0x259C),
+        (0x2599, 0x259F), (0x259A, 0x259E), (0x25E2, 0x25E3), (0x25E4, 0x25E5),
+        (0x2571, 0x2572), (0x250C, 0x2510), (0x2514, 0x2518), (0x251C, 0x2524),
+        (0x256D, 0x256E), (0x2570, 0x256F), (0x2554, 0x2557), (0x255A, 0x255D),
+    ]
+    for pair in pairs {
+        if glyph == pair.0 { return pair.1 }
+        if glyph == pair.1 { return pair.0 }
+    };
+    if glyph >= 0x2800 && glyph <= 0x28FF {
+        let dots = glyph - 0x2800
+        return 0x2800 + (((dots & 0x07) << 3) | ((dots & 0x38) >> 3) | ((dots & 0x40) << 1) | ((dots & 0x80) >> 1))
+    };
+    glyph
+}
+
+fn spin_frame_size(art: SpinArt, tilt: f32) -> (u64, u64) {
+    let g = spin_geometry(art.clone())
+    let max_x = art.width.to_f32() * 0.5
+    let max_y = art.height.to_f32() * 0.5
+    let step: u64 = 0
+    while step < 96 {
+        let (rot, _) = spin_rot_matrix(step.to_f32() * 2.0 * SPIN_PI / 96.0, tilt)
+        let corner: u64 = 0
+        while corner < 8 {
+            let px = if (corner & 1) != 0 { g.hx } else { -g.hx }
+            let py = if (corner & 2) != 0 { g.hy } else { -g.hy }
+            let pz = if (corner & 4) != 0 { g.hz } else { -g.hz }
+            let c0 = rot[0] * px + rot[1] * py + rot[2] * pz
+            let c1 = rot[3] * px + rot[4] * py + rot[5] * pz
+            let c2 = rot[6] * px + rot[7] * py + rot[8] * pz
+            let scale = g.focal / (g.camera - c2)
+            let ax = std.f32.abs(c0) * scale / SPIN_CELL_ASPECT
+            let ay = std.f32.abs(c1) * scale
+            if ax > max_x { max_x = ax };
+            if ay > max_y { max_y = ay };
+            corner += 1
+        };
+        step += 1
+    };
+    let margin_x = std.f32.ceil(max_x - art.width.to_f32() * 0.5 - 0.5)
+    let margin_y = std.f32.ceil(max_y - art.height.to_f32() * 0.5 - 0.5)
+    let mx = if margin_x > 0.0 { margin_x.to_u64() } else { 0u64 }
+    let my = if margin_y > 0.0 { margin_y.to_u64() } else { 0u64 }
+    (art.width + 2 * mx, art.height + 2 * my)
+}
+
+fn spin_frame_init(width: u64, height: u64) -> Option<SpinFrame> {
+    if width == 0 || height == 0 { return .None };
+    let glyphs: Vec<u32> = Vec.new()
+    let colors: Vec<u8> = Vec.new()
+    let i: u64 = 0
+    while i < width * height { glyphs.push(0u32); colors.push(0u8); i += 1 };
+    .Some(SpinFrame { width, height, glyphs, colors })
+}
+
+fn spin_frame_clear(mut frame: SpinFrame) {
+    let i: u64 = 0
+    while i < frame.glyphs.len() { frame.glyphs[i] = 0; frame.colors[i] = 0; i += 1 }
+}
+
+fn spin_frame_put_art(mut frame: SpinFrame, art: SpinArt) {
+    spin_frame_clear(mut frame)
+    if frame.width < art.width || frame.height < art.height { return };
+    let left = (frame.width - art.width) / 2
+    let top = (frame.height - art.height) / 2
+    let y: u64 = 0
+    while y < art.height {
+        let x: u64 = 0
+        while x < art.width {
+            let to = (top + y) * frame.width + left + x
+            let from = y * art.width + x
+            frame.glyphs[to] = art.glyphs[from]
+            frame.colors[to] = art.colors[from]
+            x += 1
+        };
+        y += 1
+    }
+}
+
+fn spin_ray_hit(art: SpinArt, g: SpinGeometry, o: [f32; 3], d: [f32; 3], mut cell: u64, mut normal: [f32; 3]) -> u8 {
+    let lo: [f32; 3] = [-g.hx, -g.hy, -g.hz]
+    let hi: [f32; 3] = [g.hx, g.hy, g.hz]
+    let t_near: f32 = 0.0
+    let t_far: f32 = std.f32.MAX
+    let axis: i64 = -1
+    let a: u64 = 0
+    while a < 3 {
+        if std.f32.abs(d[a]) < 1e-12 {
+            if o[a] < lo[a] || o[a] > hi[a] { return 0u8 };
+            a += 1
+            continue
+        };
+        let t1a = (lo[a] - o[a]) / d[a]
+        let t2a = (hi[a] - o[a]) / d[a]
+        let t1 = if t1a > t2a { t2a } else { t1a }
+        let t2 = if t1a > t2a { t1a } else { t2a }
+        if t1 > t_near { t_near = t1; axis = a.to_i64() };
+        if t2 < t_far { t_far = t2 };
+        if t_near > t_far { return 0u8 };
+        a += 1
+    };
+    if axis < 0 { return 0u8 };
+    let w = art.width.to_i64()
+    let h = art.height.to_i64()
+    let gx = (o[0] + d[0] * t_near + g.hx) / SPIN_CELL_ASPECT
+    let gy = g.hy - (o[1] + d[1] * t_near)
+    let dgx = d[0] / SPIN_CELL_ASPECT
+    let dgy = -d[1]
+    let cx = std.f32.floor(gx).to_i64()
+    let cy = std.f32.floor(gy).to_i64()
+    if cx < 0 { cx = 0 };
+    if cx >= w { cx = w - 1 };
+    if cy < 0 { cy = 0 };
+    if cy >= h { cy = h - 1 };
+    normal = [0.0, 0.0, 0.0]
+    let idx0 = cy.to_u64() * art.width + cx.to_u64()
+    if art.glyphs[idx0] != 0 {
+        cell = idx0
+        let ax = axis.to_u64()
+        normal[ax] = if d[ax] > 0.0 { -1.0 } else { 1.0 }
+        if axis == 2 { return if d[2] < 0.0 { 1u8 } else { 2u8 } };
+        return 3u8
+    };
+    let move_x = dgx != 0.0
+    let move_y = dgy != 0.0
+    if !move_x && !move_y { return 0u8 };
+    let step_x: i64 = if dgx > 0.0 { 1 } else { -1 }
+    let step_y: i64 = if dgy > 0.0 { 1 } else { -1 }
+    let t_max_x = if move_x {
+        let edge = if dgx > 0.0 { (cx + 1).to_f32() } else { cx.to_f32() }
+        t_near + (edge - gx) / dgx
+    } else { 0.0 }
+    let t_max_y = if move_y {
+        let edge = if dgy > 0.0 { (cy + 1).to_f32() } else { cy.to_f32() }
+        t_near + (edge - gy) / dgy
+    } else { 0.0 }
+    let t_delta_x = if move_x { std.f32.abs(1.0 / dgx) } else { 0.0 }
+    let t_delta_y = if move_y { std.f32.abs(1.0 / dgy) } else { 0.0 }
+    loop {
+        let along_x = move_x && (!move_y || t_max_x < t_max_y)
+        let tcur = if along_x { t_max_x } else { t_max_y }
+        if tcur > t_far { return 0u8 };
+        if along_x {
+            cx += step_x
+            t_max_x += t_delta_x
+            if cx < 0 || cx >= w { return 0u8 }
+        } else {
+            cy += step_y
+            t_max_y += t_delta_y
+            if cy < 0 || cy >= h { return 0u8 }
+        };
+        let idx = cy.to_u64() * art.width + cx.to_u64()
+        if art.glyphs[idx] != 0 {
+            cell = idx
+            if along_x { normal[0] = -(step_x.to_f32()) } else { normal[1] = step_y.to_f32() };
+            return 3u8
+        }
+    }
+}
+
+fn spin_render_art(art: SpinArt, yaw: f32, tilt: f32, mut frame: SpinFrame) {
+    spin_frame_clear(mut frame)
+    let g = spin_geometry(art.clone())
+    let (rot, inv) = spin_rot_matrix(yaw, tilt)
+    let origin: [f32; 3] = [inv[2] * g.camera, inv[5] * g.camera, inv[8] * g.camera]
+    let light: [f32; 3] = [-0.48, 0.6, 0.64]
+    let ramp: [u32; 4] = [0x2591, 0x2592, 0x2593, 0x2588]
+    let y: u64 = 0
+    while y < frame.height {
+        let v = frame.height.to_f32() * 0.5 - (y.to_f32() + 0.5)
+        let x: u64 = 0
+        while x < frame.width {
+            let u = (x.to_f32() + 0.5 - frame.width.to_f32() * 0.5) * SPIN_CELL_ASPECT
+            let d: [f32; 3] = [inv[0] * u + inv[1] * v - inv[2] * g.focal, inv[3] * u + inv[4] * v - inv[5] * g.focal, inv[6] * u + inv[7] * v - inv[8] * g.focal]
+            let cell: u64 = 0
+            let normal: [f32; 3] = [0.0, 0.0, 0.0]
+            let hit = spin_ray_hit(art, g, origin, d, mut cell, mut normal)
+            if hit == 0u8 { x += 1; continue };
+            let index = y * frame.width + x
+            frame.colors[index] = art.colors[cell]
+            if hit == 1u8 { frame.glyphs[index] = art.glyphs[cell] }
+            else if hit == 2u8 { frame.glyphs[index] = spin_mirror_glyph(art.glyphs[cell]) }
+            else {
+                let diffuse = (rot[0] * normal[0] + rot[1] * normal[1] + rot[2] * normal[2]) * light[0] + (rot[3] * normal[0] + rot[4] * normal[1] + rot[5] * normal[2]) * light[1] + (rot[6] * normal[0] + rot[7] * normal[1] + rot[8] * normal[2]) * light[2]
+                let dm = if diffuse > 0.0 { diffuse } else { 0.0 }
+                let luminance = 0.15 + 0.85 * dm
+                let idx = (luminance * 3.0 + 0.5).to_u64()
+                frame.glyphs[index] = ramp[if idx > 3 { 3 } else { idx }]
+            };
+            x += 1
+        };
+        y += 1
+    }
+}
+
+fn spin_utf8_push(mut out: std.bytes.Bytes, glyph: u32) {
+    let g = glyph
+    if g <= 0x7F { out.push_byte(g.to_u8()) }
+    else if g <= 0x7FF {
+        out.push_byte((0xC0 | (g >> 6)).to_u8())
+        out.push_byte((0x80 | (g & 0x3F)).to_u8())
+    } else if g <= 0xFFFF {
+        out.push_byte((0xE0 | (g >> 12)).to_u8())
+        out.push_byte((0x80 | ((g >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (g & 0x3F)).to_u8())
+    } else if g <= 0x10FFFF {
+        out.push_byte((0xF0 | (g >> 18)).to_u8())
+        out.push_byte((0x80 | ((g >> 12) & 0x3F)).to_u8())
+        out.push_byte((0x80 | ((g >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (g & 0x3F)).to_u8())
+    }
+}
+
+fn spin_append_sgr(mut out: std.bytes.Bytes, art: SpinArt, color: u8, bold: bool) {
+    out.push_str(if bold { "\x1b[0;1" } else { "\x1b[0" })
+    if color.to_u64() < art.palette.len() && art.palette[color.to_u64()].len() > 0 {
+        out.push_byte(';')
+        out.push_str(art.palette[color.to_u64()].clone())
+    };
+    out.push_byte('m')
+}
+
+priv fn spin_append_cells(mut out: std.bytes.Bytes, frame: SpinFrame, art: SpinArt, index: u64, count: u64, color: bool, bold: bool) {
+    let active: i32 = -1
+    let i = index
+    while i < index + count {
+        let glyph = frame.glyphs[i]
+        if glyph == 0 { out.push_byte(' '); i += 1; continue };
+        if color && frame.colors[i].to_i32() != active {
+            active = frame.colors[i].to_i32()
+            spin_append_sgr(mut out, art, frame.colors[i], bold)
+        };
+        spin_utf8_push(mut out, glyph)
+        i += 1
+    };
+    if active >= 0 { out.push_str("\x1b[0m") }
+}
+
+priv fn spin_frame_to_ansi(frame: SpinFrame, art: SpinArt, color: bool, bold: bool, trim_right: bool) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let y: u64 = 0
+    while y < frame.height {
+        let length = frame.width
+        if trim_right {
+            while length > 0 && frame.glyphs[y * frame.width + length - 1] == 0 { length -= 1 }
+        };
+        spin_append_cells(mut out, frame, art, y * frame.width, length, color, bold)
+        out.push_byte('\n')
+        y += 1
+    };
+    out.to_str() ?? ""
+}
+
+priv fn spin_draw(art: SpinArt, angle: f64, tilt_deg: f64, pipe: bool, bright: bool, animated: bool) -> Option<SpinDraw> {
+    let degrees = angle % 360.0
+    if degrees < 0.0 { degrees += 360.0 };
+    let spin_angle = (degrees * SPIN_PI.to_f64() / 180.0).to_f32()
+    let tilt = (tilt_deg * SPIN_PI.to_f64() / 180.0).to_f32()
+    let width_init = art.width
+    let height_init = art.height
+    let (width, height) = if animated || spin_angle != 0.0 || tilt != 0.0 {
+        spin_frame_size(art.clone(), tilt)
+    } else { (width_init, height_init) };
+    let f_opt = spin_frame_init(width, height)
+    if f_opt is .None { return .None };
+    let frame = f_opt ?? SpinFrame { width: 0, height: 0, glyphs: Vec.new(), colors: Vec.new() }
+    if spin_angle == 0.0 && tilt == 0.0 {
+        spin_frame_put_art(mut frame, art.clone())
+    } else {
+        spin_render_art(art.clone(), spin_angle, tilt, mut frame)
+    };
+    let ansi = spin_frame_to_ansi(frame, art, !pipe, bright, !animated)
+    if ansi.ends_with("\n") { ansi = ansi[0..ansi.len() - 1].clone() };
+    .Some(SpinDraw { ansi, width, height })
+}
+
+pub fn spin_strip_ansi(text: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == 0x1b && i + 1 < text.len() && text.byte(i + 1) == '[' {
+            i += 2
+            while i < text.len() {
+                let b = text.byte(i)
+                i += 1
+                if b >= '@' && b <= '~' { break }
+            };
+            continue
+        };
+        let clen: u64 = if c < 0x80 { 1 } else if (c & 0xe0) == 0xc0 { 2 } else if (c & 0xf0) == 0xe0 { 3 } else { 4 }
+        if i + clen <= text.len() {
+            out.push_str(text[i..i + clen].clone())
+            i += clen
+        } else {
+            i += 1
+        }
+    };
+    out.to_str() ?? ""
+}
+
+pub fn spin_ansi_colored_lines(ansi: str, bright: bool) -> Vec<str> {
+    let colored: Vec<str> = Vec.new()
+    let carried = "".clone()
+    let raw_lines = ansi.split("\n")
+    for raw in raw_lines {
+        if raw.len() == 0 { colored.push("".clone()); continue };
+        let segs: Vec<(str, str)> = Vec.new()
+        let text: std.bytes.Bytes = std.bytes.Bytes.new()
+        let current = carried.clone()
+        let tail_event = false
+        let i: u64 = 0
+        while i < raw.len() {
+            let c = raw.byte(i)
+            if c == 0x1b && i + 1 < raw.len() && raw.byte(i + 1) == '[' {
+                let j = i + 2
+                while j < raw.len() {
+                    let b = raw.byte(j)
+                    if (b >= '0' && b <= '9') || b == ';' { j += 1 } else { break }
+                };
+                if j < raw.len() {
+                    let esc = raw[i..j + 1].clone()
+                    segs.push((text.to_str() ?? "", current.clone()))
+                    text.clear()
+                    current = esc.clone()
+                    if esc.byte(esc.len() - 1) == 'm' { carried = current.clone() }
+                    tail_event = true
+                    i = j + 1
+                    continue
+                }
+            };
+            let clen: u64 = if c < 0x80 { 1 } else if (c & 0xe0) == 0xc0 { 2 } else if (c & 0xf0) == 0xe0 { 3 } else { 4 }
+            if i + clen <= raw.len() {
+                text.push_str(raw[i..i + clen].clone())
+                i += clen
+            } else { i += 1 };
+            tail_event = false
+        };
+        if text.len() > 0 || tail_event { segs.push((text.to_str() ?? "", current.clone())) };
+        if segs.len() == 0 { colored.push("".clone()); continue };
+        let out = if bright { "\x1b[1m".clone() } else { "".clone() }
+        for si in 0..segs.len() {
+            let seg = segs[si]
+            out = "${out}${seg.1}${seg.0}"
+        };
+        out = "${out}\x1b[m"
+        colored.push(out)
+    };
+    colored
+}

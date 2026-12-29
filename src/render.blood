@@ -410,5 +410,6 @@ pub fn render_watch_round(rows: Vec<Row>, opts: Options, logo: Option<Logo>, fir
         };
         out.push_byte('\n')
     };
+    if opts.color { out.push_str("\x1b[m") }
     out.to_str() ?? ""
 }
