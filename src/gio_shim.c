@@ -663,3 +663,46 @@ int bf_readdir_csv(const char *path, char *out, unsigned long cap) {
     out[used] = 0;
     return 1;
 }
+#include <errno.h>
+#include <linux/videodev2.h>
+int bf_camera_info(int index, char *out, unsigned long cap) {
+    char path[64];
+    snprintf(path, sizeof(path), "/dev/video%d", index);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT) return 0;
+        if (errno == ENXIO) return 0;
+        return -1;
+    }
+    struct v4l2_capability capv;
+    memset(&capv, 0, sizeof(capv));
+    if (ioctl(fd, VIDIOC_QUERYCAP, &capv) < 0 || !(capv.capabilities & V4L2_CAP_VIDEO_CAPTURE)) {
+        close(fd);
+        return 0;
+    }
+    struct v4l2_format fmt;
+    memset(&fmt, 0, sizeof(fmt));
+    fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    if (ioctl(fd, VIDIOC_G_FMT, &fmt) < 0) {
+        close(fd);
+        return 0;
+    }
+    close(fd);
+    const char *cs = "";
+    switch (fmt.fmt.pix.colorspace) {
+        case 1: cs = "SMPTE 170M"; break;
+        case 2: cs = "SMPTE 240M"; break;
+        case 4: cs = "BT.878"; break;
+        case 5: cs = "NTSC"; break;
+        case 6: cs = "EBU 3213"; break;
+        case 7: cs = "JPEG"; break;
+        case 3: case 8: cs = "sRGB"; break;
+        case 9: cs = "Adobe RGB"; break;
+        case 10: cs = "BT.2020"; break;
+        case 11: cs = "RAW"; break;
+        case 12: cs = "DCI-P3"; break;
+        default: cs = ""; break;
+    }
+    snprintf(out, cap, "%s\n%s\n%s\n%u\n%u", (char *)capv.card, (char *)capv.bus_info, cs, fmt.fmt.pix.width, fmt.fmt.pix.height);
+    return 1;
+}

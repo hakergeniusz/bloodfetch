@@ -939,3 +939,31 @@ pub fn detect_diskio() -> Vec<DiskIoRate> needs { std.sys.Fs, std.sys.Clock } {
     };
     out
 }
+
+pub struct CameraData {
+    pub name: str
+    pub id: str
+    pub colorspace: str
+    pub width: u64
+    pub height: u64
+}
+
+pub fn detect_cameras() -> Vec<CameraData> needs { Gio } {
+    let out: Vec<CameraData> = Vec.new()
+    for i in 0..10u64 {
+        let opt = camera_info(i)
+        if opt is .Some(info) {
+            let parts = info.split("\n")
+            if parts.len() >= 5 {
+                out.push(CameraData {
+                    name: parts[0].clone(),
+                    id: parts[1].clone(),
+                    colorspace: parts[2].clone(),
+                    width: parse_u64_extra(parts[3]),
+                    height: parse_u64_extra(parts[4]),
+                })
+            }
+        }
+    };
+    out
+}

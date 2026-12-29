@@ -32,11 +32,12 @@ BLOOD_CPU=generic blood build bloodfetch.main -o bloodfetch --lto thin --opt 3
 
 ## Layout
 
-- `cli.blood`, `main.blood`, `config.blood` - CLI/config parsing and dispatch
-- `modules.blood`, `render.blood`, `json.blood` - module text/JSON rendering
-- `system.blood`, `desktop.blood`, `hardware.blood`, `extra.blood` - detection
-- `logo.blood`, `logo_data.inc`, `help.blood`, `features.blood`, `modules_doc.blood`, `logos_doc.blood` - embedded assets/docs
-- `gio_shim.c`, `cpu_tables.inc` - small C FFI shim for Linux/libc/DRM/CPUID/dconf/D-Bus/GIO fallback
+- `src/cli.blood`, `src/main.blood`, `src/config.blood` - CLI/config parsing and dispatch
+- `src/modules.blood`, `src/render.blood`, `src/json.blood` - module text/JSON rendering
+- `src/system.blood`, `src/desktop.blood`, `src/hardware.blood`, `src/extra.blood` - detection
+- `src/logo.blood`, `src/logo_data.inc`, `src/help.blood`, `src/features.blood`, `src/modules_doc.blood`, `src/logos_doc.blood` - embedded assets/docs
+- `src/gio_shim.c`, `src/cpu_tables.inc` - small C FFI shim for Linux/libc/DRM/CPUID/dconf/D-Bus/GIO fallback
+- `tests/bloodfetch_tests.blood` - unit tests
 
 ## Credits
 

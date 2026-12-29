@@ -14,6 +14,7 @@ pub extern service Gio {
     fn drm_current(out: [u8]) -> i32 = "bf_drm_current"
     fn dconf_lookup(key: std.ffi.CStr, out: [u8]) -> i32 = "bf_dconf_lookup"
     fn readdir_csv(path: std.ffi.CStr, out: [u8]) -> i32 = "bf_readdir_csv"
+    fn camera_info(index: i32, out: [u8]) -> i32 = "bf_camera_info"
     fn mutter_mode(out: [u8]) -> i32 = "bf_mutter_mode"
 }
 
@@ -189,4 +190,13 @@ pub fn readdir_csv(path: str) -> str needs { Gio, std.mem.Arena } {
     let len: u64 = 0
     while len < buf.len() && buf[len] != 0 { len += 1 }
     std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn camera_info(index: u64) -> Option<str> needs { Gio } {
+    let buf: [u8] = [0u8; 1024u64]
+    let r = Gio.camera_info(index.to_i32(), buf)
+    if r <= 0 { return .None }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    .Some(std.text.from_utf8_slice(buf[0..len]) ?? "")
 }

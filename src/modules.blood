@@ -804,7 +804,21 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
     if lower == "custom" {
         return [Row.raw("")]
     };
-    if lower == "terminaltheme" || lower == "media" || lower == "player" || lower == "gamepad" || lower == "npu" || lower == "camera" || lower == "logo" || lower == "zpool" {
+    if lower == "camera" {
+        let cams = detect_cameras()
+        let rows: Vec<Row> = Vec.new()
+        for i in 0..cams.len() {
+            let c = cams[i]
+            let key = if cams.len() == 1 { "Camera".clone() } else { "Camera ${i + 1}" }
+            let val = c.name.clone()
+            if c.colorspace.len() > 0 { val = "${val} - ${c.colorspace}" }
+            if c.width > 0 && c.height > 0 { val = "${val} (${c.width}x${c.height} px)" }
+            let args: Vec<(str, str)> = [("name", c.name.clone()), ("vendor", ""), ("colorspace", c.colorspace.clone()), ("id", c.id.clone()), ("width", "${c.width}"), ("height", "${c.height}")]
+            rows.push(Row.value(key, formatted_or(val, "camera", opts, args)))
+        };
+        return rows
+    };
+    if lower == "terminaltheme" || lower == "media" || lower == "player" || lower == "gamepad" || lower == "npu" || lower == "logo" || lower == "zpool" {
         return []
     };
     if lower == "version" {
@@ -1534,7 +1548,21 @@ pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sy
     if lower == "player" { return JsonOutcome.Error("Player module is an alias of Media module") };
     if lower == "gamepad" { return json_outcome(json_arr()) };
     if lower == "npu" { return json_outcome(json_arr()) };
-    if lower == "camera" { return JsonOutcome.Error("Failed to open /dev/videoN") };
+    if lower == "camera" {
+        let cams = detect_cameras()
+        let arr = json_arr()
+        for c in cams {
+            let obj = json_obj()
+            obj = obj.add_str("name", c.name.clone())
+            obj = obj.add_str("vendor", "")
+            obj = obj.add_str("colorSpace", c.colorspace.clone())
+            obj = obj.add_str("id", c.id.clone())
+            obj = obj.add_u64("width", c.width)
+            obj = obj.add_u64("height", c.height)
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
     if lower == "logo" { return JsonOutcome.Error("Only 'builtin' and 'small' logo types are supported") };
     if lower == "zpool" { return JsonOutcome.Error("dlopen(libzfs.so) failed") };
     if lower == "btrfs" {
