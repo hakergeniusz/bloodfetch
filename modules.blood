@@ -40,6 +40,7 @@ fn module_display_key(name: str) -> str {
     if lower == "terminal" { return "Terminal" }
     if lower == "terminalfont" { return "Terminal Font" }
     if lower == "cpu" { return "CPU" }
+    if lower == "cpuusage" { return "CPU Usage" }
     if lower == "gpu" { return "GPU" }
     if lower == "memory" { return "Memory" }
     if lower == "swap" { return "Swap" }
@@ -436,6 +437,16 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
     if lower == "terminalfont" {
         // Unsupported terminal; hidden row by default.
         return []
+    };
+    if lower == "cpuusage" {
+        let vals = detect_cpu_usage()
+        if vals.len() == 0 { return [] }
+        let sum: f64 = 0.0
+        for v in vals { sum += v }
+        let avg = sum / vals.len().to_f64()
+        let pct = "${(avg + 0.5).to_u64()}%"
+        let args: Vec<(str, str)> = [("avg", pct.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(pct, "cpuusage", opts, args))]
     };
     if lower == "cpu" {
         let cpu = detect_cpu()
@@ -1024,6 +1035,13 @@ pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sy
         obj = obj.add_str("theme", theme)
         obj = obj.add_str("size", size)
         return json_outcome(obj)
+    };
+    if lower == "cpuusage" {
+        let vals = detect_cpu_usage()
+        if vals.len() == 0 { return JsonOutcome.Error("No CPU cores found") }
+        let arr = json_arr()
+        for v in vals { arr = arr.add_value(Json.RawNum(format_float(v))) }
+        return json_outcome(arr)
     };
     if lower == "cpu" {
         let cpu = detect_cpu()

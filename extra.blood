@@ -798,3 +798,44 @@ pub fn detect_btrfs() -> Vec<BtrfsVolume> needs { std.sys.Fs, Gio, std.mem.Arena
     };
     out
 }
+
+fn read_cpu_times() -> Vec<(u64, u64)> needs { std.sys.Fs } {
+    let out: Vec<(u64, u64)> = Vec.new()
+    let content = read_optional("/proc/stat")
+    let lines = content.lines()
+    for i in 1..lines.len() {
+        let line = lines[i].trim()
+        if !line.starts_with("cpu") { break }
+        if line.len() < 4 || line.byte(3) < '0' || line.byte(3) > '9' { break }
+        let toks = whitespace_tokens(line)
+        if toks.len() < 8 { break }
+        let vals: Vec<u64> = Vec.new()
+        for j in 1..8 {
+            vals.push(parse_u64_extra(toks[j]))
+        };
+        if vals.len() != 7 { break }
+        let in_use = vals[0] + vals[1] + vals[2] + vals[5] + vals[6]
+        out.push((in_use, in_use + vals[3] + vals[4]))
+    };
+    out
+}
+
+pub fn detect_cpu_usage() -> Vec<f64> needs { std.sys.Fs, std.sys.Clock } {
+    let out: Vec<f64> = Vec.new()
+    let t1 = read_cpu_times()
+    if t1.len() == 0 { return out }
+    std.time.sleep(std.time.millis(200))
+    let t2 = read_cpu_times()
+    if t2.len() != t1.len() { return out }
+    for i in 0..t1.len() {
+        let (use1, tot1) = t1[i]
+        let (use2, tot2) = t2[i]
+        if tot2 > tot1 {
+            let pct = (use2 - use1).to_f64() / (tot2 - tot1).to_f64() * 100.0
+            out.push(pct)
+        } else {
+            out.push(0.0)
+        }
+    };
+    out
+}

@@ -41,6 +41,7 @@ fn json_type_name(name: str) -> str {
     if lower == "terminal" { return "Terminal" }
     if lower == "terminalfont" { return "TerminalFont" }
     if lower == "cpu" { return "CPU" }
+    if lower == "cpuusage" { return "CPUUsage" }
     if lower == "gpu" { return "GPU" }
     if lower == "memory" { return "Memory" }
     if lower == "swap" { return "Swap" }
