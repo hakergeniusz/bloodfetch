@@ -178,6 +178,16 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
         return write_text(logos_text())
     };
     let modules = selected_modules(opts)
+    if opts.structure_given {
+        for name in opts.structure {
+            if std.text.ascii_lower_str(name) == "command" {
+                std.sys.Stdio.eprintln("Error: module `command` is not supported with `--structure`")
+                std.sys.Stdio.eprintln("       Its options can only be read from the JSON config, which `--structure` bypasses.")
+                std.sys.Stdio.eprintln("       Add it to the config instead, e.g. `{ \"modules\": [ { \"type\": \"command\", \"text\": \"uname -r\" } ] }`")
+                return 225
+            }
+        }
+    };
     if opts.json {
         return write_text(render_json(modules))
     };
