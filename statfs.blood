@@ -1,0 +1,149 @@
+namespace bloodfetch
+
+/// Linux x86-64/arm64 glibc `struct statvfs` layout.
+@repr(C)
+pub struct Statvfs {
+    f_bsize: u64,
+    f_frsize: u64,
+    f_blocks: u64,
+    f_bfree: u64,
+    f_bavail: u64,
+    f_files: u64,
+    f_ffree: u64,
+    f_favail: u64,
+    f_fsid: u64,
+    f_flag: u64,
+    f_namemax: u64,
+    spare: [i32; 6],
+}
+
+@repr(C)
+pub struct Utsname {
+    sysname: [u8; 65],
+    nodename: [u8; 65],
+    release: [u8; 65],
+    version: [u8; 65],
+    machine: [u8; 65],
+    domainname: [u8; 65],
+}
+
+pub extern service Native {
+    fn statvfs(path: std.ffi.CStr, mut buf: Statvfs) -> i32 = "statvfs"
+    fn getuid() -> u32 = "getuid"
+    fn getpagesize() -> i32 = "getpagesize"
+    fn readlink(path: std.ffi.CStr, buf: [u8]) -> i64 = "readlink"
+    fn uname(mut buf: Utsname) -> i32 = "uname"
+}
+
+priv fn empty_statvfs() -> Statvfs {
+    Statvfs {
+        f_bsize: 0,
+        f_frsize: 0,
+        f_blocks: 0,
+        f_bfree: 0,
+        f_bavail: 0,
+        f_files: 0,
+        f_ffree: 0,
+        f_favail: 0,
+        f_fsid: 0,
+        f_flag: 0,
+        f_namemax: 0,
+        spare: [0, 0, 0, 0, 0, 0],
+    }
+}
+
+/// Filesystem usage for an arbitrary mountpoint.
+pub fn statvfs_data(path: str) -> (u64, u64, u64, u64) needs { Native, std.mem.Arena } {
+    let buf = empty_statvfs()
+    let cpath = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => return (0, 0, 0, 0) }
+    if Native.statvfs(cpath, mut buf) != 0 || buf.f_blocks == 0 || buf.f_frsize == 0 {
+        return (0, 0, 0, 0)
+    }
+    let total = buf.f_blocks * buf.f_frsize
+    let free = buf.f_bfree * buf.f_frsize
+    let files_total = buf.f_files
+    let files_used = if buf.f_files >= buf.f_ffree { buf.f_files - buf.f_ffree } else { 0 }
+    (total, free, files_total, files_used)
+}
+
+/// Root filesystem used/total in KiB, or (0, 0) on failure.
+pub fn root_disk() -> (u64, u64) needs { Native, std.mem.Arena } {
+    let (total, _, _, _) = statvfs_data("/")
+    let (total_b, free_b) = statvfs_root()
+    let _ = total
+    let _ = total_b
+    (if total_b >= free_b { (total_b - free_b) / 1024 } else { 0 }, total_b / 1024)
+}
+
+priv fn statvfs_root() -> (u64, u64) needs { Native, std.mem.Arena } {
+    let buf = empty_statvfs()
+    let cpath = c"/"
+    if Native.statvfs(cpath, mut buf) != 0 || buf.f_blocks == 0 || buf.f_frsize == 0 {
+        return (0, 0)
+    }
+    (buf.f_blocks * buf.f_frsize, buf.f_bfree * buf.f_frsize)
+}
+
+pub fn current_uid() -> u32 needs { Native } {
+    Native.getuid()
+}
+
+pub fn page_size() -> u64 needs { Native } {
+    let p = Native.getpagesize()
+    if p > 0 { p.to_u64() } else { 4096 }
+}
+
+pub fn read_link(path: str) -> str needs { Native, std.mem.Arena } {
+    let buf: [u8] = [0u8; 4096u64]
+    let cpath = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => return "" }
+    let n = Native.readlink(cpath, buf)
+    if n <= 0 {
+        return ""
+    }
+    let len = n.to_u64()
+    if len > buf.len() {
+        return ""
+    }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+priv fn field_len(field: [u8]) -> u64 {
+    let n: u64 = 0
+    while n < field.len() && field[n] != 0 {
+        n += 1
+    };
+    n
+}
+
+priv fn cstr_field(field: [u8]) -> str {
+    std.text.from_utf8_slice(field[0..field_len(field)]) ?? ""
+}
+
+pub struct UnameData {
+    pub sysname: str
+    pub nodename: str
+    pub release: str
+    pub version: str
+    pub machine: str
+}
+
+pub fn uname_all() -> UnameData needs { Native, std.mem.Arena } {
+    let buf = Utsname {
+        sysname: [0u8; 65],
+        nodename: [0u8; 65],
+        release: [0u8; 65],
+        version: [0u8; 65],
+        machine: [0u8; 65],
+        domainname: [0u8; 65],
+    }
+    if Native.uname(mut buf) != 0 {
+        return UnameData { sysname: "Linux", nodename: "", release: "", version: "", machine: "" }
+    };
+    UnameData {
+        sysname: cstr_field(buf.sysname),
+        nodename: cstr_field(buf.nodename),
+        release: cstr_field(buf.release),
+        version: cstr_field(buf.version),
+        machine: cstr_field(buf.machine),
+    }
+}

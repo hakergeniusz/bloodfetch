@@ -1,0 +1,10 @@
+{
+    "allow": [
+        "needless_clone",
+        "empty_catch_swallow",
+        "manual_for_else",
+        "swappable_str_params",
+        "unmarked_copy",
+        "shadowed_param"
+    ]
+}

@@ -1,0 +1,196 @@
+namespace bloodfetch
+
+test "duration formatting matches fastfetch full form" {
+    assert format_duration_secs(0) == "0 seconds"
+    assert format_duration_secs(1) == "1 second"
+    assert format_duration_secs(59) == "59 seconds"
+    assert format_duration_secs(60) == "1 min"
+    assert format_duration_secs(90) == "2 mins"
+    assert format_duration_secs(3600) == "1 hour"
+    assert format_duration_secs(3660) == "1 hour, 1 min"
+    assert format_duration_secs(86400) == "1 day"
+    assert format_duration_secs(90000) == "1 day, 1 hour"
+    assert format_duration_secs(93784) == "1 day, 2 hours, 3 mins"
+    assert format_duration_ms(93784500) == "1 day, 2 hours, 3 mins"
+}
+
+test "size formatting uses IEC prefixes and two decimals" {
+    assert format_size(0) == "0 B"
+    assert format_size(1023) == "1023 B"
+    assert format_size(1024) == "1.00 KiB"
+    assert format_size(1536) == "1.50 KiB"
+    assert format_size(1024 * 1024) == "1.00 MiB"
+    assert format_size(1310720) == "1.25 MiB"
+    assert format_size(48 * 1024) == "48.00 KiB"
+    assert format_size(18874368) == "18.00 MiB"
+}
+
+test "percent formatting rounds and clamps" {
+    assert format_percent(0, 100) == "0%"
+    assert format_percent(50, 100) == "50%"
+    assert format_percent(1, 3) == "33%"
+    assert format_percent(2, 3) == "67%"
+    assert format_percent(150, 100) == "100%"
+    assert format_percent(50, 0) == "0%"
+}
+
+test "frequency formatting keeps two decimals" {
+    assert format_freq(0) == ""
+    assert format_freq(4400) == "4.40 GHz"
+    assert format_freq(4418) == "4.42 GHz"
+    assert format_freq(2500) == "2.50 GHz"
+}
+
+test "display width counts code points not bytes" {
+    assert display_width("abc") == 3
+    assert display_width("        .:^~!!^.   .::") == 22
+    assert display_width("▗▄▄▄") == 4
+    assert display_width("⠄⠄⠄") == 3
+}
+
+test "json escaping matches standard escapes" {
+    assert json_escape("a\"b\\c") == "a\\\"b\\\\c"
+    assert json_escape("line\nbreak\tand\rreturn") == "line\\nbreak\\tand\\rreturn"
+    assert json_escape("\u{0001}\u{001f}") == "\\u0001\\u001f"
+    assert json_escape("\u{0008}\u{000c}") == "\\b\\f"
+    assert json_escape("héllo λ") == "héllo λ"
+}
+
+test "json serialization is pretty with two-space indent" {
+    let obj = json_obj()
+    obj = obj.add_str("type", "OS")
+    let res = json_obj()
+    res = res.add_str("id", "arch")
+    obj = obj.add_arr("result", res)
+    let arr = json_arr()
+    arr = arr.add_value(obj)
+    assert serialize_json(arr) == "[\n  {\n    \"type\": \"OS\",\n    \"result\": {\n      \"id\": \"arch\"\n    }\n  }\n]\n"
+}
+
+test "float text normalization drops trailing zeros" {
+    assert normalize_float_text("1.00") == "1.0"
+    assert normalize_float_text("1.50") == "1.5"
+    assert normalize_float_text("1.82") == "1.82"
+    assert normalize_float_text("0.00") == "0.0"
+    assert normalize_float_text("12") == "12"
+}
+
+test "os-release parser fills fields and ignores comments" {
+    let text = "# comment\nNAME=\"Arch Linux\"\nPRETTY_NAME=\"Arch Linux\"\nID=arch\nBUILD_ID=rolling\n"
+    let os = fill_os(OsData { build_id: "", codename: "", id: "", id_like: "", name: "", pretty_name: "", variant: "", variant_id: "", version: "", version_id: "" }, text)
+    assert os.name == "Arch Linux"
+    assert os.pretty_name == "Arch Linux"
+    assert os.id == "arch"
+    assert os.build_id == "rolling"
+    assert os.version.len() == 0
+}
+
+test "meminfo parser computes used and swap" {
+    let text = "MemTotal:       16384000 kB\nMemFree:         1000000 kB\nMemAvailable:    8192000 kB\nSwapTotal:       2097152 kB\nSwapFree:        1048576 kB\n"
+    let m = parse_meminfo(text)
+    assert m.mem_total_kib == 16384000
+    assert m.mem_used_kib == 8192000
+    assert m.swap_total_kib == 2097152
+    assert m.swap_used_kib == 1048576
+}
+
+test "cpuinfo parser reads model vendor cores and MHz" {
+    let x86 = "processor\t: 0\nvendor_id\t: GenuineIntel\nmodel name\t: 12th Gen Intel(R) Core(TM) i5-12400F\ncpu MHz\t\t: 2500.000\n"
+    let (name, vendor, _, _) = parse_cpuinfo_first(x86)
+    assert name == "12th Gen Intel(R) Core(TM) i5-12400F"
+    assert vendor == "GenuineIntel"
+    assert clean_cpu_name(name) == "12th Gen Intel(R) Core(TM) i5-12400F"
+}
+
+test "default options enable logo and auto color" {
+    let o = default_options()
+    assert o.logo && !o.logo_explicit && !o.pipe && !o.json
+    assert o.color_mode == std.sys.ColorMode.Auto
+    assert o.key_value_separator == ": "
+    assert o.structure.len() == 0 && !o.structure_given
+}
+
+test "parse_args handles fastfetch flags" {
+    let o = parse_args(["--pipe", "--json", "--logo", "none", "--structure", "OS:Memory", "--key-value-separator", " = "])?
+    assert o.pipe && o.json
+    assert !o.logo && o.logo_explicit
+    assert o.structure_given && o.structure.len() == 2
+    assert o.structure[0] == "OS" && o.structure[1] == "Memory"
+    assert o.key_value_separator == " = "
+}
+
+test "pipe does not hide logo unless logo none is given" {
+    let o = parse_args(["--pipe"])?
+    assert o.pipe && o.logo && !o.logo_explicit
+    let p = parse_args(["--plain"])?
+    assert p.pipe && !p.logo
+    let lt = parse_args(["--logo-type", "none"])?
+    assert !lt.logo && lt.logo_explicit
+}
+
+test "parse_args handles json format values" {
+    let a = parse_args(["--format", "json"])?
+    assert a.json
+    let b = parse_args(["--format=default"])?
+    assert !b.json
+    let c = parse_args(["--json=false"])?
+    assert !c.json
+}
+
+test "parse_args rejects bad input" {
+    let e1 = try { parse_args(["--format", "yaml"])?; "" } catch { BadArg { message } => message }
+    assert e1.contains("unknown --format value")
+    let e2 = try { parse_args(["--nope"])?; "" } catch { BadArg { message } => message }
+    assert e2.contains("unknown option")
+    let e3 = try { parse_args(["--structure"])?; "" } catch { BadArg { message } => message }
+    assert e3.contains("requires a value")
+}
+
+test "usage, help and version texts" {
+    assert FASTFETCH_VERSION == "2.73.1"
+    assert version_text() == "fastfetch 2.73.1 (x86_64)\n"
+    assert help_text().starts_with("Fastfetch is a neofetch-like tool")
+    assert help_text().ends_with("\n")
+    assert modules_text().ends_with("Zpool         : Print ZFS storage pools\n")
+    assert features_text().ends_with("Lua 5.5\n")
+}
+
+test "structure splitting ignores empty segments" {
+    let s = split_structure("Title::OS:Memory:")
+    assert s.len() == 3
+    assert s[0] == "Title" && s[1] == "OS" && s[2] == "Memory"
+}
+
+test "logo lookup returns all common distro art" {
+    let arch = provide { Gio } { provide { std.mem.Arena } { logo_by_name("arch") } }
+    assert arch.lines.len() == 19
+    assert arch.lines[0] == "                  -`"
+    let nix = provide { Gio } { provide { std.mem.Arena } { logo_by_name("nixos") } }
+    assert nix.lines[0].starts_with("          ▗▄▄▄")
+    let deb = provide { Gio } { provide { std.mem.Arena } { logo_by_name("Debian") } }
+    assert deb.lines.len() > 10
+    let missing = provide { Gio } { provide { std.mem.Arena } { logo_by_name("does-not-exist") } }
+    assert missing.lines.len() > 0
+}
+
+test "json type names map internal names" {
+    assert json_type_name("os") == "OS"
+    assert json_type_name("memory") == "Memory"
+    assert json_type_name("de") == "DE"
+    assert json_type_name("wmtheme") == "WMTheme"
+    assert json_type_name("localip") == "LocalIp"
+    assert json_type_name("cpucache") == "CPUCache"
+}
+
+test "format template replaces placeholders" {
+    let args: Vec<(str, str)> = [("name", "Arch"), ("id", "arch")]
+    assert format_template("{name} ({id})", args) == "Arch (arch)"
+    assert format_template("{{literal}} {missing}", args) == "{literal} {missing}"
+}
+
+test "module key override picks configured key" {
+    let o = parse_args(["--os-key", "System", "--os-format", "{name}"])?
+    assert module_key("os", o) == "System"
+    assert module_key("OS", o) == "System"
+    assert module_key("memory", o) == "Memory"
+}

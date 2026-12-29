@@ -1,0 +1,212 @@
+namespace bloodfetch
+
+pub enum Json {
+    Null
+    Bool(bool)
+    Int(i64)
+    Uint(u64)
+    Str(str)
+    RawNum(str)
+    Arr(Vec<Json>)
+    Obj(Vec<(str, Json)>)
+}
+
+pub enum JsonOutcome {
+    Ok(Json)
+    Error(str)
+    Unsupported
+}
+
+pub fn json_obj() -> Json {
+    Json.Obj([])
+}
+
+pub fn json_arr() -> Json {
+    Json.Arr([])
+}
+
+pub fn Json.add(move val: Json, key: str, item: Json) -> Json {
+    match val {
+        .Obj(entries) => {
+            let out = entries
+            out.push((key.clone(), item.clone()))
+            Json.Obj(out)
+        },
+        other => other,
+    }
+}
+
+pub fn Json.add_str(move val: Json, key: str, item: str) -> Json {
+    match val {
+        .Obj(entries) => {
+            let out = entries
+            out.push((key.clone(), Json.Str(item.clone())))
+            Json.Obj(out)
+        },
+        other => other,
+    }
+}
+
+pub fn Json.add_u64(move val: Json, key: str, item: u64) -> Json {
+    match val {
+        .Obj(entries) => {
+            let out = entries
+            out.push((key.clone(), Json.Uint(item)))
+            Json.Obj(out)
+        },
+        other => other,
+    }
+}
+
+pub fn Json.add_i64(move val: Json, key: str, item: i64) -> Json {
+    match val {
+        .Obj(entries) => {
+            let out = entries
+            out.push((key.clone(), Json.Int(item)))
+            Json.Obj(out)
+        },
+        other => other,
+    }
+}
+
+pub fn Json.add_opt_u64(move val: Json, key: str, item: Option<u64>) -> Json {
+    match val {
+        .Obj(entries) => {
+            let out = entries
+            match item {
+                .Some(x) => out.push((key.clone(), Json.Uint(x))),
+                .None => out.push((key.clone(), Json.Null)),
+            };
+            Json.Obj(out)
+        },
+        other => other,
+    }
+}
+
+pub fn Json.add_opt_f64(move val: Json, key: str, item: Option<f64>) -> Json {
+    match val {
+        .Obj(entries) => {
+            let out = entries
+            match item {
+                .Some(x) => out.push((key.clone(), Json.RawNum(format_float(x)))),
+                .None => out.push((key.clone(), Json.Null)),
+            };
+            Json.Obj(out)
+        },
+        other => other,
+    }
+}
+
+pub fn Json.add_f64(move val: Json, key: str, item: f64) -> Json {
+    match val {
+        .Obj(entries) => {
+            let out = entries
+            out.push((key.clone(), Json.RawNum(format_float(item))))
+            Json.Obj(out)
+        },
+        other => other,
+    }
+}
+
+pub fn Json.add_raw(move val: Json, key: str, item: str) -> Json {
+    match val {
+        .Obj(entries) => {
+            let out = entries
+            out.push((key.clone(), Json.RawNum(item.clone())))
+            Json.Obj(out)
+        },
+        other => other,
+    }
+}
+
+pub fn Json.add_arr(move val: Json, key: str, item: Json) -> Json {
+    match val {
+        .Obj(entries) => {
+            let out = entries
+            out.push((key.clone(), item.clone()))
+            Json.Obj(out)
+        },
+        other => other,
+    }
+}
+
+pub fn Json.add_value(move val: Json, item: Json) -> Json {
+    match val {
+        .Arr(items) => {
+            let out = items
+            out.push(item.clone())
+            Json.Arr(out)
+        },
+        other => other,
+    }
+}
+
+pub fn format_float(x: f64) -> str {
+    "$x"
+}
+
+pub fn write_json_str(mut out: std.bytes.Bytes, text: str) {
+    out.push_byte('"')
+    out.push_str(json_escape(text))
+    out.push_byte('"')
+}
+
+priv fn indent(mut out: std.bytes.Bytes, level: u64) {
+    for _ in 0..level {
+        out.push_str("  ")
+    }
+}
+
+priv fn write_json_value(mut out: std.bytes.Bytes, value: Json, level: u64) {
+    match value {
+        .Null => out.push_str("null"),
+        .Bool(v) => out.push_str(if v { "true" } else { "false" }),
+        .Int(v) => out.push_str("$v"),
+        .Uint(v) => out.push_str("$v"),
+        .Str(v) => write_json_str(mut out, v),
+        .RawNum(v) => out.push_str(v),
+        .Arr(items) => {
+            if items.len() == 0 {
+                out.push_str("[]")
+            } else {
+                out.push_str("[\n")
+                for i in 0..items.len() {
+                    indent(mut out, level + 1)
+                    write_json_value(mut out, items[i].clone(), level + 1)
+                    if i + 1 < items.len() {
+                        out.push_byte(',')
+                    }
+                    out.push_byte('\n')
+                }
+                indent(mut out, level)
+                out.push_byte(']')
+            }
+        },
+        .Obj(entries) => {
+            if entries.len() == 0 {
+                out.push_str("{}")
+            } else {
+                out.push_str("{\n")
+                for i in 0..entries.len() {
+                    indent(mut out, level + 1)
+                    write_json_str(mut out, entries[i].0.clone())
+                    out.push_str(": ")
+                    write_json_value(mut out, entries[i].1.clone(), level + 1)
+                    if i + 1 < entries.len() {
+                        out.push_byte(',')
+                    }
+                    out.push_byte('\n')
+                }
+                indent(mut out, level)
+                out.push_byte('}')
+            }
+        },
+    }
+}
+
+pub fn serialize_json(value: Json) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    write_json_value(mut out, value, 0)
+    out.push_byte('\n')
+    out.to_str() ?? ""
+}

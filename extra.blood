@@ -1,0 +1,429 @@
+namespace bloodfetch
+
+pub struct BiosData {
+    pub date: str
+    pub release: str
+    pub vendor: str
+    pub version: str
+    pub firmware_type: str
+}
+
+pub fn detect_bios() -> BiosData needs { std.sys.Fs } {
+    let date = smbios_value("/sys/devices/virtual/dmi/id/bios_date", "/sys/class/dmi/id/bios_date")
+    let release = smbios_value("/sys/devices/virtual/dmi/id/bios_release", "/sys/class/dmi/id/bios_release")
+    let vendor = smbios_value("/sys/devices/virtual/dmi/id/bios_vendor", "/sys/class/dmi/id/bios_vendor")
+    let version = smbios_value("/sys/devices/virtual/dmi/id/bios_version", "/sys/class/dmi/id/bios_version")
+    let uefi = (try { std.sys.Fs.exists("/sys/firmware/efi")? } catch { std.sys.IoError { .. } => false }) || (try { std.sys.Fs.exists("/sys/firmware/acpi/tables/UEFI")? } catch { std.sys.IoError { .. } => false })
+    BiosData { date, release, vendor, version, firmware_type: if uefi { "UEFI".clone() } else { "BIOS".clone() } }
+}
+
+pub struct BoardData {
+    pub name: str
+    pub vendor: str
+    pub version: str
+    pub serial: str
+}
+
+pub fn detect_board() -> BoardData needs { std.sys.Fs } {
+    BoardData {
+        name: smbios_value("/sys/devices/virtual/dmi/id/board_name", "/sys/class/dmi/id/board_name"),
+        vendor: smbios_value("/sys/devices/virtual/dmi/id/board_vendor", "/sys/class/dmi/id/board_vendor"),
+        version: smbios_value("/sys/devices/virtual/dmi/id/board_version", "/sys/class/dmi/id/board_version"),
+        serial: smbios_value("/sys/devices/virtual/dmi/id/board_serial", "/sys/class/dmi/id/board_serial"),
+    }
+}
+
+fn chassis_name(code: u64) -> str {
+    let c = code & 0x7f
+    if c == 0x01 { return "Other" }
+    if c == 0x02 { return "Unknown" }
+    if c == 0x03 { return "Desktop" }
+    if c == 0x04 { return "Low Profile Desktop" }
+    if c == 0x05 { return "Pizza Box" }
+    if c == 0x06 { return "Mini Tower" }
+    if c == 0x07 { return "Tower" }
+    if c == 0x08 { return "Portable" }
+    if c == 0x09 { return "Laptop" }
+    if c == 0x0a { return "Notebook" }
+    if c == 0x0b { return "Hand Held" }
+    if c == 0x0c { return "Docking Station" }
+    if c == 0x0d { return "All in One" }
+    if c == 0x0e { return "Sub Notebook" }
+    if c == 0x0f { return "Space-saving" }
+    if c == 0x10 { return "Lunch Box" }
+    if c == 0x11 { return "Main Server Chassis" }
+    if c == 0x12 { return "Expansion Chassis" }
+    if c == 0x13 { return "SubChassis" }
+    if c == 0x14 { return "Bus Expansion Chassis" }
+    if c == 0x15 { return "Peripheral Chassis" }
+    if c == 0x16 { return "RAID Chassis" }
+    if c == 0x17 { return "Rack Mount Chassis" }
+    if c == 0x18 { return "Sealed-case PC" }
+    if c == 0x19 { return "Multi-system chassis" }
+    if c == 0x1a { return "Compact PCI" }
+    if c == 0x1b { return "Advanced TCA" }
+    if c == 0x1c { return "Blade" }
+    if c == 0x1d { return "Blade Enclosure" }
+    if c == 0x1e { return "Tablet" }
+    if c == 0x1f { return "Convertible" }
+    if c == 0x20 { return "Detachable" }
+    if c == 0x21 { return "IoT Gateway" }
+    if c == 0x22 { return "Embedded PC" }
+    if c == 0x23 { return "Mini PC" }
+    if c == 0x24 { return "Stick PC" }
+    "Unknown"
+}
+
+pub struct ChassisData {
+    pub chassis_type: str
+    pub vendor: str
+    pub version: str
+    pub serial: str
+}
+
+pub fn detect_chassis() -> Option<ChassisData> needs { std.sys.Fs } {
+    let type_text = smbios_value("/sys/devices/virtual/dmi/id/chassis_type", "/sys/class/dmi/id/chassis_type")
+    if type_text.len() > 0 {
+        let code = try { std.num.parse_u64(type_text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+        if code > 0 {
+            let name = chassis_name(code)
+            if name != "Unknown" { type_text = name.clone() }
+        }
+    } else {
+        let dt = read_optional("/sys/firmware/devicetree/base/chassis-type").trim().clone()
+        if dt.len() > 0 { type_text = dt }
+    };
+    if type_text.len() == 0 { return .None }
+    let raw = smbios_value("/sys/devices/virtual/dmi/id/chassis_vendor", "/sys/class/dmi/id/chassis_vendor")
+    let vendor = if raw == "None" { "" } else { raw }
+    .Some(ChassisData {
+        chassis_type: if type_text == "None" { "".clone() } else { type_text },
+        vendor: if vendor == "None" { "".clone() } else { vendor },
+        version: smbios_value("/sys/devices/virtual/dmi/id/chassis_version", "/sys/class/dmi/id/chassis_version"),
+        serial: smbios_value("/sys/devices/virtual/dmi/id/chassis_serial", "/sys/class/dmi/id/chassis_serial"),
+    })
+}
+
+pub struct BootData {
+    pub name: str
+    pub firmware: str
+    pub order: u64
+    pub secure_boot: bool,
+}
+
+fn ucs2_to_utf8(data: [u8], start: u64, end: u64) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i = start
+    while i + 1 < end {
+        let v = data[i].to_u64() | (data[i + 1].to_u64() << 8)
+        if v == 0 { break }
+        if v <= 0x7f {
+            out.push_byte(v.to_u8())
+        } else if v <= 0x7ff {
+            out.push_byte((0xc0 | (v >> 6)).to_u8())
+            out.push_byte((0x80 | (v & 0x3f)).to_u8())
+        } else {
+            out.push_byte((0xe0 | (v >> 12)).to_u8())
+            out.push_byte((0x80 | ((v >> 6) & 0x3f)).to_u8())
+            out.push_byte((0x80 | (v & 0x3f)).to_u8())
+        };
+        i += 2
+    };
+    out.to_str() ?? ""
+}
+
+pub fn detect_bootmgr() -> Option<BootData> needs { std.sys.Fs } {
+    let guid = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
+    let cur_data = try { std.sys.Fs.read("/sys/firmware/efi/efivars/BootCurrent-${guid}")? } catch { std.sys.IoError { .. } => return .None }
+    if cur_data.len() != 6 { return .None }
+    let order = cur_data[4].to_u64() | (cur_data[5].to_u64() << 8)
+    let hex = std.text.fmt_hex_u64_upper(order, 4)
+    let entry = try { std.sys.Fs.read("/sys/firmware/efi/efivars/Boot${hex}-${guid}")? } catch { std.sys.IoError { .. } => return .None }
+    if entry.len() < 13 || entry.len() >= 2048 { return .None }
+    let desc_start = 10u64
+    let desc_end = desc_start
+    while desc_end + 1 < entry.len() {
+        if entry[desc_end] == 0 && entry[desc_end + 1] == 0 { break }
+        desc_end += 2
+    };
+    let name = ucs2_to_utf8(entry, desc_start, desc_end)
+    let firmware: str = ""
+    let cursor = desc_end + 2
+    while cursor + 4 <= entry.len() {
+        let node_type = entry[cursor]
+        let sub_type = entry[cursor + 1]
+        let length = entry[cursor + 2].to_u64() | (entry[cursor + 3].to_u64() << 8)
+        if length == 0 || cursor + length > entry.len() { break }
+        if node_type == 4 && sub_type == 4 {
+            firmware = ucs2_to_utf8(entry, cursor + 4, cursor + length)
+            break
+        };
+        if node_type == 0x7f { break }
+        cursor += length
+    };
+    let secure_boot = false
+    let sec = try { std.sys.Fs.read("/sys/firmware/efi/efivars/SecureBoot-${guid}")? } catch { std.sys.IoError { .. } => [] }
+    if sec.len() >= 5 && sec[4] == 1 { secure_boot = true }
+    .Some(BootData { name, firmware, order, secure_boot })
+}
+
+pub struct InitData {
+    pub name: str
+    pub exe: str
+    pub version: str
+    pub pid: u64
+}
+
+fn systemd_version_from_binary(path: str) -> str needs { std.sys.Fs } {
+    let data = read_binary(path)
+    if data.len() == 0 { return "" }
+    let pos: u64 = 0
+    while true {
+        let idx = find_bytes(data, "systemd ", pos)
+        if idx is .None { return "" }
+        let at = idx ?? 0
+        let begin = at + 8
+        if begin >= data.len() { return "" }
+        if !(data[begin] >= '0' && data[begin] <= '9') {
+            pos = at + 1
+            continue
+        };
+        let end = begin
+        while end < data.len() && end - begin < 64 {
+            let c = data[end]
+            if c == ' ' || c == 0 || c == '\n' || c == '(' { break }
+            end += 1
+        };
+        if end > begin {
+            let text = std.text.from_utf8_slice(data[begin..end]) ?? ""
+            if text.contains(".") || text.contains("-") { return text }
+        };
+        pos = at + 1
+    };
+    ""
+}
+
+pub fn detect_init() -> Option<InitData> needs { std.sys.Fs, std.mem.Arena, Native, Gio } {
+    let comm = read_optional("/proc/1/comm").trim().clone()
+    if comm.len() == 0 { return .None }
+    let exe = read_link("/proc/1/exe")
+    let name = comm.clone()
+    if exe.len() == 0 {
+        let cmdline = read_optional("/proc/1/cmdline")
+        if cmdline.len() > 0 {
+            let first = cmdline.split("\u{0}")
+            if first.len() > 0 && first[0].len() > 0 {
+                exe = first[0].clone()
+            }
+        }
+    };
+    if exe.len() > 0 {
+        let resolved = realpath(exe)
+        if resolved.len() > 0 { exe = resolved }
+        name = basename(exe)
+        if name == "init" { name = comm.clone() }
+    };
+    let version: str = ""
+    if name == "systemd" && exe.len() > 0 {
+        version = systemd_version_from_binary(exe)
+    };
+    .Some(InitData { name, exe, version, pid: 1 })
+}
+
+pub fn detect_dns() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = Vec.new()
+    let content = read_optional("/etc/resolv.conf")
+    let v4: Vec<str> = Vec.new()
+    let v6: Vec<str> = Vec.new()
+    for line in content.lines() {
+        let t = line.trim()
+        if !t.starts_with("nameserver") { continue }
+        let rest = t[10..t.len()].trim()
+        if rest.len() == 0 { continue }
+        let server = rest.clone()
+        let hash = try { rest.find("#")? } catch { std.NotFound { .. } => rest.len() }
+        server = rest[0..hash].trim().clone()
+        if server.len() == 0 { continue }
+        if server.contains(":") { v6.push(server) } else { v4.push(server) }
+    };
+    for s in v4 { out.push(s.clone()) }
+    for s in v6 { out.push(s.clone()) }
+    out
+}
+
+pub struct CacheEntry {
+    pub level: u64
+    pub size: u64
+    pub num: u64
+    pub line_size: u64
+    pub kind: str
+}
+
+fn parse_leading_u64(text: str) -> u64 {
+    let t = text.trim()
+    let end: u64 = 0
+    while end < t.len() && t.byte(end) >= '0' && t.byte(end) <= '9' {
+        end += 1
+    };
+    if end == 0 { return 0 }
+    try { std.num.parse_u64(t[0..end])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+}
+
+pub fn detect_caches() -> Vec<CacheEntry> needs { std.sys.Fs } {
+    let out: Vec<CacheEntry> = Vec.new()
+    let seen: Vec<str> = Vec.new()
+    let cpus = try { std.sys.Fs.list("/sys/devices/system/cpu")? } catch { std.sys.IoError { .. } => [] }
+    for cpu in cpus {
+        if !cpu.name.starts_with("cpu") || cpu.name.len() <= 3 { continue }
+        let c = cpu.name.byte(3)
+        if c < '0' || c > '9' { continue }
+        let base = "/sys/devices/system/cpu/${cpu.name}/cache"
+        let indexes = try { std.sys.Fs.list(base)? } catch { std.sys.IoError { .. } => continue }
+        for idx in indexes {
+            if !idx.name.starts_with("index") { continue }
+            let dir = "${base}/${idx.name}"
+            let level = parse_leading_u64(read_trimmed("${dir}/level"))
+            if level < 1 || level > 4 { continue }
+            let size_kb = parse_leading_u64(read_trimmed("${dir}/size"))
+            if size_kb == 0 { continue }
+            let kind_raw = read_trimmed("${dir}/type")
+            if kind_raw.len() == 0 { continue }
+            let kind = if kind_raw.starts_with("I") { "instruction" } else if kind_raw.starts_with("D") { "data" } else if kind_raw.starts_with("U") { "unified" } else if kind_raw.starts_with("T") { "trace" } else { continue }
+            let line_size = parse_leading_u64(read_trimmed("${dir}/coherency_line_size"))
+            let shared = read_trimmed("${dir}/shared_cpu_list")
+            let size = size_kb * 1024
+            let identity = "[${shared}]_${level}_${size}_${kind}"
+            let dup = false
+            for s in seen {
+                if s == identity { dup = true }
+            };
+            if dup { continue }
+            seen.push(identity)
+            let item_idx: i64 = -1
+            for j in 0..out.len() {
+                if out[j].level == level && out[j].kind == kind && out[j].size == size { item_idx = j.to_i64() }
+            };
+            if item_idx >= 0 {
+                let j = item_idx.to_u64()
+                out[j].num += 1
+            } else {
+                out.push(CacheEntry { level, size, num: 1, line_size, kind: kind.clone() })
+            }
+        }
+    };
+    out
+}
+
+pub struct UserEntry {
+    pub name: str
+    pub host: str
+    pub session: str
+    pub login_ms: u64
+}
+
+fn c_array(bytes: [u8], start: u64, len: u64) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i = start
+    let end = start + len
+    while i < end && i < bytes.len() {
+        let c = bytes[i]
+        if c == 0 { break }
+        b.push_byte(c)
+        i += 1
+    };
+    b.to_str() ?? ""
+}
+
+pub fn detect_users() -> Vec<UserEntry> needs { std.sys.Fs } {
+    let out: Vec<UserEntry> = Vec.new()
+    let data = try { std.sys.Fs.read("/var/run/utmp")? } catch { std.sys.IoError { .. } => return out }
+    let record: u64 = 384
+    let off: u64 = 0
+    while off + record <= data.len() {
+        let ut_type = data[off].to_u64() | (data[off + 1].to_u64() << 8)
+        if ut_type == 7 {
+            let line = c_array(data, off + 8, 32)
+            let name = c_array(data, off + 44, 32)
+            let host = c_array(data, off + 76, 256)
+            let sec = data[off + 340].to_u64() | (data[off + 341].to_u64() << 8) | (data[off + 342].to_u64() << 16) | (data[off + 343].to_u64() << 24)
+            let usec = data[off + 344].to_u64() | (data[off + 345].to_u64() << 8) | (data[off + 346].to_u64() << 16) | (data[off + 347].to_u64() << 24)
+            let login_ms = sec * 1000 + usec / 1000
+            let found: i64 = -1
+            for j in 0..out.len() {
+                if out[j].name == name { found = j.to_i64() }
+            };
+            if found >= 0 {
+                let j = found.to_u64()
+                if login_ms > out[j].login_ms {
+                    out[j].host = host
+                    out[j].session = line
+                    out[j].login_ms = login_ms
+                }
+            } else {
+                out.push(UserEntry { name, host, session: line, login_ms })
+            }
+        };
+        off += record
+    };
+    out
+}
+
+pub fn detect_processes() -> (u64, u64) needs { std.sys.Fs } {
+    let processes: u64 = 0
+    let threads: u64 = 0
+    let entries = try { std.sys.Fs.list("/proc")? } catch { std.sys.IoError { .. } => return (0, 0) }
+    for e in entries {
+        if e.name.len() == 0 { continue }
+        let numeric = true
+        for i in 0..e.name.len() {
+            let c = e.name.byte(i)
+            if c < '0' || c > '9' { numeric = false; break }
+        };
+        if !numeric { continue }
+        let stat = read_optional("/proc/${e.name}/stat")
+        if stat.len() == 0 { continue }
+        let close = rfind_byte(stat, ')')
+        if close is .None { continue }
+        let rest = stat[(close ?? 0) + 2..stat.len()].clone()
+        let tokens = whitespace_tokens(rest)
+        if tokens.len() < 18 { continue }
+        let flags = try { std.num.parse_u64(tokens[6])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+        if (flags & 0x00200000) != 0 { continue }
+        processes += 1
+        threads += try { std.num.parse_u64(tokens[17])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    };
+    (processes, threads)
+}
+
+pub fn detect_editor() -> Option<(str, str, str, str, str)> needs { std.sys.Env, std.sys.Fs } {
+    let kind = "Visual".clone()
+    let raw = env_or_empty("VISUAL")
+    if raw.len() == 0 {
+        kind = "Editor".clone()
+        raw = env_or_empty("EDITOR")
+    };
+    if raw.len() == 0 { return .None }
+    let t = raw.trim()
+    if t.len() == 0 { return .None }
+    let end = t.len()
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c == ' ' || c == '\t' || c == '\n' { end = i; break }
+    };
+    let name = t[0..end].clone()
+    let path = if name.starts_with("/") { name.clone() } else {
+        let path_env = env_or_empty("PATH")
+        let found: str = ""
+        for dir in path_env.split(":") {
+            let candidate = if dir.len() > 0 { "${dir}/${name}" } else { name.clone() }
+            if try { std.sys.Fs.exists(candidate)? } catch { std.sys.IoError { .. } => false } {
+                found = candidate
+                break
+            }
+        };
+        if found.len() == 0 { return .None }
+        found
+    };
+    let exe = basename(path)
+    .Some((kind, name, path, exe, "".clone()))
+}

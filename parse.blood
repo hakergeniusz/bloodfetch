@@ -1,0 +1,298 @@
+namespace bloodfetch
+
+pub fn basename(path: str) -> str {
+    let len: u64 = path.len()
+    if len == 0 {
+        return ""
+    };
+    let end: u64 = len
+    while end > 1 && path.byte(end - 1) == '/' {
+        end -= 1
+    };
+    let start: u64 = end
+    while start > 0 && path.byte(start - 1) != '/' {
+        start -= 1
+    };
+    path[start..end].clone()
+}
+
+pub fn whitespace_tokens(text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0
+    while i < text.len() {
+        let c: u8 = text.byte(i)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            i += 1
+            continue
+        };
+        let start: u64 = i
+        while i < text.len() {
+            let d: u8 = text.byte(i)
+            if d == ' ' || d == '\t' || d == '\n' || d == '\r' {
+                break
+            };
+            i += 1
+        };
+        out.push(text[start..i].clone())
+    };
+    out
+}
+
+priv fn unquote(raw: str) -> str {
+    if raw.len() >= 2 {
+        let first: u8 = raw.byte(0)
+        let last: u8 = raw.byte(raw.len() - 1)
+        if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+            let inner: str = raw[1..raw.len() - 1]
+            if first == '\'' {
+                return inner.clone()
+            };
+            let b: std.bytes.Bytes = std.bytes.Bytes.new()
+            let i: u64 = 0
+            while i < inner.len() {
+                let c: u8 = inner.byte(i)
+                if c == '\\' && i + 1 < inner.len() {
+                    let n: u8 = inner.byte(i + 1)
+                    if n == '"' || n == '\\' || n == '$' || n == '`' {
+                        b.push_byte(n)
+                        i += 2
+                        continue
+                    }
+                };
+                b.push_byte(c)
+                i += 1
+            };
+            let decoded: str = try {
+                b.to_str()?
+            } catch {
+                std.Malformed { .. } => inner.clone(),
+            }
+            return decoded
+        }
+    };
+    raw.clone()
+}
+
+pub fn parse_os_release(text: str) -> Option<str> {
+    let pretty: str = ""
+    let name: str = ""
+    let version: str = ""
+    for line in text.lines() {
+        let t: str = line.trim()
+        if t.len() == 0 || t.starts_with("#") {
+            continue
+        };
+        let eq: u64 = try {
+            t.find("=")?
+        } catch {
+            std.NotFound { .. } => continue,
+        }
+        let key: str = t[0..eq].trim()
+        let raw: str = t[eq + 1..t.len()].trim()
+        let value: str = unquote(raw)
+        if key == "PRETTY_NAME" {
+            pretty = value
+        } else if key == "NAME" {
+            name = value
+        } else if key == "VERSION" {
+            version = value
+        }
+    };
+    if pretty.len() > 0 {
+        return .Some(pretty)
+    };
+    if name.len() > 0 && version.len() > 0 {
+        return .Some("$name $version")
+    };
+    if name.len() > 0 {
+        return .Some(name)
+    };
+    if version.len() > 0 {
+        return .Some(version)
+    };
+    .None
+}
+
+pub fn parse_os_release_id(text: str) -> Option<str> {
+    for line in text.lines() {
+        let t: str = line.trim()
+        if t.len() == 0 || t.starts_with("#") {
+            continue
+        };
+        let eq: u64 = try {
+            t.find("=")?
+        } catch {
+            std.NotFound { .. } => continue,
+        }
+        let key: str = t[0..eq].trim()
+        if key == "ID" {
+            let raw: str = t[eq + 1..t.len()].trim()
+            let value: str = unquote(raw)
+            if value.len() > 0 {
+                return .Some(value)
+            }
+        }
+    };
+    .None
+}
+
+pub fn parse_uptime_secs(text: str) -> Option<u64> {
+    let tokens: Vec<str> = whitespace_tokens(text)
+    if tokens.len() == 0 {
+        return .None
+    };
+    let first: str = tokens[0]
+    let dot: Option<u64> = try {
+        Option.Some(first.find(".")?)
+    } catch {
+        std.NotFound { .. } => Option.None,
+    }
+    let int_part: str = if dot is .Some(at) {
+        first[0..at]
+    } else {
+        first
+    }
+    if int_part.len() == 0 {
+        return .None
+    };
+    let n: u64 = try {
+        std.num.parse_u64(int_part)?
+    } catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None,
+    }
+    .Some(n)
+}
+
+@derive(Copy)
+pub struct MemInfo {
+    pub mem_used_kib: u64
+    pub mem_total_kib: u64
+    pub swap_used_kib: u64
+    pub swap_total_kib: u64
+}
+
+pub fn parse_meminfo(text: str) -> MemInfo {
+    let total: u64 = 0
+    let available: u64 = 0
+    let free: u64 = 0
+    let buffers: u64 = 0
+    let cached: u64 = 0
+    let swap_total: u64 = 0
+    let swap_free: u64 = 0
+    for line in text.lines() {
+        let t: str = line.trim()
+        let colon: u64 = try {
+            t.find(":")?
+        } catch {
+            std.NotFound { .. } => continue,
+        }
+        let key: str = t[0..colon].trim()
+        let rest: str = t[colon + 1..t.len()].trim()
+        let end: u64 = rest.find(" ") ?? rest.len()
+        let n: u64 = try {
+            std.num.parse_u64(rest[0..end])?
+        } catch {
+            std.Malformed { .. } => continue,
+            std.Overflow { .. } => continue,
+        }
+        if key == "MemTotal" {
+            total = n
+        } else if key == "MemAvailable" {
+            available = n
+        } else if key == "MemFree" {
+            free = n
+        } else if key == "Buffers" {
+            buffers = n
+        } else if key == "Cached" {
+            cached = n
+        } else if key == "SwapTotal" {
+            swap_total = n
+        } else if key == "SwapFree" {
+            swap_free = n
+        }
+    };
+    let fallback: u64 = std.u64.saturating_add(std.u64.saturating_add(free, buffers), cached)
+    let avail: u64 = if available > 0 { available } else { fallback }
+    let used: u64 = if avail >= total { 0 } else { total - avail }
+    let swap_used: u64 = if swap_free >= swap_total { 0 } else { swap_total - swap_free }
+    MemInfo {
+        mem_used_kib: used,
+        mem_total_kib: total,
+        swap_used_kib: swap_used,
+        swap_total_kib: swap_total,
+    }
+}
+
+pub fn parse_root_fs(text: str) -> str {
+    for line in text.lines() {
+        let tokens: Vec<str> = whitespace_tokens(line)
+        if tokens.len() >= 3 && tokens[1] == "/" {
+            return tokens[2].clone()
+        }
+    };
+    ""
+}
+
+pub fn parse_cpu_model(text: str) -> Option<str> {
+    let fallback: str = ""
+    for line in text.lines() {
+        let t: str = line.trim()
+        let colon: u64 = try {
+            t.find(":")?
+        } catch {
+            std.NotFound { .. } => continue,
+        }
+        let key: str = t[0..colon].trim()
+        let value: str = t[colon + 1..t.len()].trim()
+        if value.len() == 0 {
+            continue
+        };
+        if key == "model name" {
+            return .Some(value.clone())
+        };
+        if fallback.len() == 0 && (key == "Hardware" || key == "Processor" || key == "cpu model" || key == "Model") {
+            fallback = value.clone()
+        }
+    };
+    if fallback.len() > 0 {
+        return .Some(fallback)
+    };
+    .None
+}
+
+pub fn parse_loadavg(text: str) -> Option<str> {
+    let cleaned: str = text.replace("{", " ").replace("}", " ")
+    let tokens: Vec<str> = whitespace_tokens(cleaned)
+    if tokens.len() < 3 {
+        return .None
+    };
+    for i in 0..3 {
+        let ok: bool = try {
+            let _ = std.num.parse_f64(tokens[i])?
+            true
+        } catch {
+            std.Malformed { .. } => false,
+        }
+        if !ok {
+            return .None
+        }
+    };
+    .Some("${tokens[0]} ${tokens[1]} ${tokens[2]}")
+}
+
+pub fn parse_device_model(text: str) -> Option<str> {
+    let end: u64 = text.len()
+    while end > 0 {
+        let c: u8 = text.byte(end - 1)
+        if c == '\0' || c == '\n' || c == '\r' || c == ' ' || c == '\t' {
+            end -= 1
+        } else {
+            break
+        }
+    };
+    if end == 0 {
+        return .None
+    };
+    .Some(text[0..end].clone())
+}

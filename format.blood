@@ -1,0 +1,187 @@
+namespace bloodfetch
+
+@derive(Copy)
+pub struct RenderOptions {
+    pub color: bool
+    pub logo: bool
+    pub json: bool
+    pub pipe: bool
+}
+
+pub fn color_enabled(
+    mode: std.sys.ColorMode,
+    no_color: Option<str>,
+    force_color: Option<str>,
+    clicolor_force: Option<str>,
+    clicolor: Option<str>,
+    term: Option<str>,
+    tty: bool,
+) -> bool {
+    match mode {
+        std.sys.ColorMode.Never => false,
+        std.sys.ColorMode.Always => true,
+        std.sys.ColorMode.Auto => {
+            if no_color is .Some(value) && value.len() > 0 {
+                return false
+            };
+            if force_color is .Some(value) && value.len() > 0 && value != "0" {
+                return true
+            };
+            if clicolor_force is .Some(value) && value.len() > 0 && value != "0" {
+                return true
+            };
+            if clicolor is .Some(value) && value == "0" {
+                return false
+            };
+            if term is .Some(value) && value == "dumb" {
+                return false
+            };
+            tty
+        },
+    }
+}
+
+/// ffDurationAppendNum with default display options (full words,
+/// space before unit, no abbreviation).
+pub fn format_duration_secs(total_seconds: u64) -> str {
+    if total_seconds < 60 {
+        let unit: str = if total_seconds == 1 { "second" } else { "seconds" }
+        return "${total_seconds} $unit"
+    };
+    let total: u64 = total_seconds
+    let seconds: u64 = total % 60
+    total /= 60
+    if seconds >= 30 {
+        total += 1
+    };
+    let minutes: u64 = total % 60
+    total /= 60
+    let hours: u64 = total % 24
+    total /= 24
+    let days: u64 = total
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    if days > 0 {
+        b.push_str("${days} ")
+        b.push_str(if days == 1 { "day" } else { "days" })
+        if days >= 100 {
+            b.push_str("(!)")
+        }
+        if hours > 0 || minutes > 0 {
+            b.push_str(", ")
+        }
+    };
+    if hours > 0 {
+        b.push_str("${hours} ")
+        b.push_str(if hours == 1 { "hour" } else { "hours" })
+        if minutes > 0 {
+            b.push_str(", ")
+        }
+    };
+    if minutes > 0 {
+        b.push_str("${minutes} ")
+        b.push_str(if minutes == 1 { "min" } else { "mins" })
+    };
+    b.to_str() ?? ""
+}
+
+pub fn format_duration_ms(ms: u64) -> str {
+    format_duration_secs((ms + 500) / 1000)
+}
+
+/// ffSizeAppendNum with default IEC binary prefixes, 2 decimals, trailing
+/// zeros kept.
+pub fn format_size(bytes: u64) -> str {
+    if bytes < 1024 {
+        return "${bytes} B"
+    };
+    let units: [str] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"]
+    let div: u64 = 1024
+    let unit_idx: u64 = 0
+    while unit_idx + 1 < units.len() && bytes / div >= 1024 {
+        div *= 1024
+        unit_idx += 1
+    };
+    let scaled: u64 = (bytes * 100 + div / 2) / div
+    let whole: u64 = scaled / 100
+    let frac: u64 = scaled % 100
+    let frac_text: str = if frac < 10 { "0${frac}" } else { "$frac" }
+    "${whole}.${frac_text} ${units[unit_idx]}"
+}
+
+pub fn format_percent(used: u64, total: u64) -> str {
+    if total == 0 || used == 0 {
+        return "0%"
+    };
+    if used >= total {
+        return "100%"
+    };
+    let pct: u64 = ((used.to_f64() * 100.0) / total.to_f64() + 0.5).to_u64()
+    if pct > 100 {
+        return "100%"
+    };
+    "${pct}%"
+}
+
+pub fn format_freq(mhz: u64) -> str {
+    if mhz == 0 {
+        return ""
+    };
+    let scaled: u64 = (mhz * 100 + 500) / 1000
+    let whole: u64 = scaled / 100
+    let frac: u64 = scaled % 100
+    let frac_text: str = if frac < 10 { "0${frac}" } else { "$frac" }
+    "${whole}.${frac_text} GHz"
+}
+
+pub fn format_freq_no_suffix(mhz: u64) -> str {
+    if mhz == 0 {
+        return ""
+    };
+    let scaled: u64 = (mhz * 100 + 500) / 1000
+    let whole: u64 = scaled / 100
+    let frac: u64 = scaled % 100
+    let frac_text: str = if frac < 10 { "0${frac}" } else { "$frac" }
+    "${whole}.${frac_text}"
+}
+
+pub fn format_memory(used: u64, total: u64) -> str {
+    "${format_size(used)} / ${format_size(total)} (${format_percent(used, total)})"
+}
+
+pub fn pad_right(s: str, width: u64) -> str {
+    if s.len() >= width {
+        return s.clone()
+    };
+    "$s${std.text.repeat(" ", width - s.len())}"
+}
+
+pub fn json_escape(s: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c: u8 = s.byte(i)
+        if c == '"' {
+            b.push_str("\\\"")
+        } else if c == '\\' {
+            b.push_str("\\\\")
+        } else if c == '\n' {
+            b.push_str("\\n")
+        } else if c == '\r' {
+            b.push_str("\\r")
+        } else if c == '\t' {
+            b.push_str("\\t")
+        } else if c == 0x08 {
+            b.push_str("\\b")
+        } else if c == 0x0c {
+            b.push_str("\\f")
+        } else if c < 0x20 {
+            b.push_str("\\u00")
+            let hi: u8 = c >> 4
+            let lo: u8 = c & 0x0f
+            b.push_byte(if hi < 10 { 48 + hi } else { 87 + hi })
+            b.push_byte(if lo < 10 { 48 + lo } else { 87 + lo })
+        } else {
+            b.push_byte(c)
+        }
+    };
+    b.to_str() ?? ""
+}

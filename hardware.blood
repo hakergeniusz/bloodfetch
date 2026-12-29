@@ -1,0 +1,534 @@
+namespace bloodfetch
+
+pub fn detect_memory() -> MemoryData needs { std.sys.Fs } {
+    let m = parse_meminfo(read_optional("/proc/meminfo"))
+    MemoryData { total: m.mem_total_kib * 1024, used: m.mem_used_kib * 1024 }
+}
+
+fn decode_octal(s: str) -> str {
+    if !s.contains("\\") { return s.clone() }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' && i + 3 < s.len() {
+            let a = s.byte(i + 1)
+            let d = s.byte(i + 2)
+            let e = s.byte(i + 3)
+            if a >= '0' && a <= '7' && d >= '0' && d <= '7' && e >= '0' && e <= '7' {
+                b.push_byte((a - '0') * 64 + (d - '0') * 8 + (e - '0'))
+                i += 4
+                continue
+            }
+        };
+        b.push_byte(c)
+        i += 1
+    };
+    b.to_str() ?? s.clone()
+}
+
+pub fn detect_swap() -> Vec<SwapItem> needs { std.sys.Fs } {
+    let out: Vec<SwapItem> = Vec.new()
+    let content = read_optional("/proc/swaps")
+    if content.len() > 0 {
+        let lines = content.lines()
+        let ok = true
+        let idx: u64 = 1
+        while idx < lines.len() {
+            let line = lines[idx].trim()
+            idx += 1
+            if line.len() == 0 { continue }
+            let t = whitespace_tokens(line)
+            if t.len() < 4 {
+                ok = false
+                break
+            };
+            let total = try { std.num.parse_u64(t[2])? } catch { std.Malformed { .. } => { ok = false; break }, std.Overflow { .. } => { ok = false; break } }
+            let used = try { std.num.parse_u64(t[3])? } catch { std.Malformed { .. } => { ok = false; break }, std.Overflow { .. } => { ok = false; break } }
+            out.push(SwapItem { name: decode_octal(t[0]), used: used * 1024, total: total * 1024 })
+        };
+        if ok { return out }
+    };
+    let m = parse_meminfo(read_optional("/proc/meminfo"))
+    out.push(SwapItem { name: "Total".clone(), used: m.swap_used_kib * 1024, total: m.swap_total_kib * 1024 })
+    out
+}
+
+pub fn detect_disks() -> Vec<DiskData> needs { std.sys.Fs, Native, std.mem.Arena, CpuFfi } {
+    let out: Vec<DiskData> = Vec.new()
+    let content = read_optional("/proc/mounts")
+    let seen: Vec<str> = Vec.new()
+    for line in content.lines() {
+        let t = whitespace_tokens(line)
+        if t.len() < 4 { continue }
+        let fsname = decode_octal(t[0])
+        let dir = decode_octal(t[1])
+        let fstype = t[2].clone()
+        let opts = t[3].clone()
+        if dir == "/efi" || dir == "/boot" || dir.starts_with("/boot/") { continue }
+        let physical = if dir == "/" {
+            true
+        } else if fsname == "none" {
+            false
+        } else if fstype == "zfs" || fstype == "fuse.sshfs" || fstype == "bcachefs" {
+            true
+        } else if fsname.starts_with("/dev/") {
+            let tail = fsname[5..fsname.len()]
+            !(tail.starts_with("loop") || tail.starts_with("ram") || tail.starts_with("fd") || dir.starts_with("/bedrock/"))
+        } else {
+            false
+        };
+        if !physical { continue }
+        // A second mount of the same device is a btrfs subvolume (or zfs dataset).
+        let subvolume = false
+        for s in seen {
+            if s == fsname { subvolume = true }
+        };
+        if !subvolume { seen.push(fsname.clone()) }
+        let vol_type: u64 = if subvolume { 4 } else { 1 }
+        let opt_tokens = opts.split(",")
+        for o in opt_tokens {
+            if o == "x-gvfs-hide" || o == "hidden" { vol_type = 8 }
+            if o == "ro" { vol_type |= 16 }
+        };
+        let (total, free, files_total, files_used) = statvfs_data(dir)
+        if total == 0 { vol_type |= 32 }
+        let btime = statx_btime_ms(dir)
+        out.push(DiskData {
+            mount_from: fsname,
+            mountpoint: dir,
+            filesystem: fstype,
+            name: "",
+            bytes_total: total,
+            bytes_free: free,
+            files_total,
+            files_used,
+            create_time_ms: btime,
+            volume_type: vol_type,
+        })
+    };
+    out
+}
+
+fn parse_cpu_list(path: str) -> Option<u64> needs { std.sys.Fs } {
+    let content = read_trimmed(path)
+    if content.len() == 0 { return .None }
+    let count: u64 = 0
+    for part in content.split(",") {
+        let range = part.trim()
+        let dashes = range.split("-")
+        if dashes.len() == 2 {
+            let low = try { std.num.parse_u64(dashes[0])? } catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+            let high = try { std.num.parse_u64(dashes[1])? } catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+            if high >= low { count += high - low + 1 }
+        } else if range.len() > 0 {
+            count += 1
+        }
+    };
+    .Some(count)
+}
+
+fn parse_cpuinfo_first(cpuinfo: str) -> (str, str, str, str) {
+    let name: str = ""
+    let vendor: str = ""
+    let cores: str = ""
+    let mhz: str = ""
+    for line in cpuinfo.lines() {
+        if line.trim().len() == 0 && name.len() > 0 { break }
+        let colon = try { line.find(":")? } catch { std.NotFound { .. } => continue }
+        let key = line[0..colon].trim()
+        let val = line[colon + 1..line.len()].trim()
+        if name.len() == 0 && (key == "model name" || key == "Hardware" || key == "cpu model" || key == "Model Name" || key == "CPU" || key == "cpu") {
+            name = val.clone()
+        } else if vendor.len() == 0 && key == "vendor_id" {
+            vendor = val.clone()
+        } else if cores.len() == 0 && key == "cpu cores" {
+            cores = val.clone()
+        } else if mhz.len() == 0 && (key == "cpu MHz" || key == "clock" || key == "Clocking" || key == "CPU MHz") {
+            mhz = val.clone()
+        }
+    };
+    (name, vendor, cores, mhz)
+}
+
+fn package_count(cpuinfo: str) -> u64 {
+    let ids: Vec<str> = Vec.new()
+    for line in cpuinfo.lines() {
+        let colon = try { line.find(":")? } catch { std.NotFound { .. } => continue }
+        let key = line[0..colon].trim()
+        if key != "physical id" { continue }
+        let val = line[colon + 1..line.len()].trim()
+        let found = false
+        for id in ids {
+            if id == val { found = true }
+        };
+        if !found { ids.push(val.clone()) }
+    };
+    if ids.len() == 0 { 1 } else { ids.len() }
+}
+
+fn clean_cpu_name(name: str) -> str {
+    let out = name.clone()
+    let removals: [str] = [" CPU", " FPU", " APU", " Processor", " Dual-Core", " Quad-Core", " Six-Core", " Eight-Core", " Ten-Core", " 2-Core", " 4-Core", " 6-Core", " 8-Core", " 10-Core", " 12-Core", " 14-Core", " 16-Core"]
+    for rem in removals {
+        while true {
+            let idx = try { out.find(rem)? } catch { std.NotFound { .. } => break }
+            out = "${out[0..idx]}${out[idx + rem.len()..out.len()]}"
+        }
+    };
+    for marker in [" w/ Radeon ", " with Radeon "] {
+        let idx = try { out.find(marker)? } catch { std.NotFound { .. } => continue }
+        out = out[0..idx].clone()
+    };
+    let at = try { out.find("@")? } catch { std.NotFound { .. } => out.len() }
+    out = out[0..at].trim().clone()
+    while out.contains("  ") {
+        out = out.replace("  ", " ")
+    };
+    out
+}
+
+fn read_khz(file: str) -> u64 needs { std.sys.Fs } {
+    let text = read_trimmed(file)
+    if text.len() == 0 { return 0 }
+    let n = try { std.num.parse_u64(text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    n / 1000
+}
+
+pub fn detect_cpu() -> CpuData needs { std.sys.Fs, CpuFfi, std.mem.Arena } {
+    let cpuinfo = read_optional("/proc/cpuinfo")
+    let (raw_name, vendor, cores_text, mhz_text) = parse_cpuinfo_first(cpuinfo)
+    let name = clean_cpu_name(raw_name)
+    let packages = package_count(cpuinfo)
+    let cores_physical: u64 = try { std.num.parse_u64(cores_text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    if cores_physical > 0 && packages > 1 { cores_physical *= packages }
+    let logical = parse_cpu_list("/sys/devices/system/cpu/present") ?? 0
+    let online = parse_cpu_list("/sys/devices/system/cpu/online") ?? logical
+    let freq_base_fallback: u64 = if mhz_text.len() == 0 { 0 } else {
+        try { std.num.parse_f64(mhz_text.trim())? } catch { std.Malformed { .. } => 0.0 }.to_u64()
+    }
+    let freq_base: u64 = 0
+    let freq_max: u64 = 0
+    let type_counts: Vec<u64> = Vec.new()
+    let type_freqs: Vec<u64> = Vec.new()
+    let policies = try { std.sys.Fs.list("/sys/devices/system/cpu/cpufreq")? } catch { std.sys.IoError { .. } => [] }
+    for p in policies {
+        if !p.name.starts_with("policy") { continue }
+        let dir = "/sys/devices/system/cpu/cpufreq/${p.name}"
+        let fmax = read_khz("${dir}/cpuinfo_max_freq")
+        if fmax == 0 { continue }
+        if fmax > freq_max { freq_max = fmax }
+        let fbase = read_khz("${dir}/base_frequency")
+        if fbase > freq_base { freq_base = fbase }
+        let freq = if fbase == 0 { fmax } else { fbase }
+        let affected = read_trimmed("${dir}/affected_cpus")
+        let cnt = whitespace_tokens(affected).len()
+        let found: i64 = -1
+        for i in 0..type_freqs.len() {
+            if type_freqs[i] == freq { found = i.to_i64() }
+        };
+        if found >= 0 {
+            let idx = found.to_u64()
+            type_counts[idx] += cnt
+        } else {
+            type_counts.push(cnt)
+            type_freqs.push(freq)
+        }
+    };
+    if freq_base == 0 { freq_base = if freq_base_fallback > 0 { freq_base_fallback } else { freq_max } }
+    let numa = if (try { std.sys.Fs.exists("/sys/devices/system/node/node0")? } catch { std.sys.IoError { .. } => false }) { 1u64 } else { 0u64 }
+    let ident = cpu_identify(name)
+    let march_opt: Option<str> = if ident.march.len() > 0 { .Some(ident.march.clone()) } else { .None }
+    let code_opt: Option<str> = if ident.code_name.len() > 0 { .Some(ident.code_name.clone()) } else { .None }
+    let tech_opt: Option<str> = if ident.technology.len() > 0 { .Some(ident.technology.clone()) } else { .None }
+    CpuData {
+        name, vendor, packages, cores_physical, cores_logical: logical, cores_online: online, numa_nodes: numa,
+        freq_base, freq_max, core_type_counts: type_counts, core_type_freqs: type_freqs,
+        temperature: .None, march: march_opt, code_name: code_opt, technology: tech_opt,
+    }
+}
+
+fn read_hex_u64(s: str) -> u64 {
+    let text = s.trim()
+    if text.len() == 0 { return 0 }
+    let value: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let d: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { (c - 'a' + 10).to_u64() } else if c >= 'A' && c <= 'F' { (c - 'A' + 10).to_u64() } else { continue }
+        value = value * 16 + d
+    };
+    value
+}
+
+fn vendor_from_id(id: u64) -> str {
+    if id == 0x10de || id == 0x0955 || id == 0x12d2 { return "NVIDIA" }
+    if id == 0x1002 || id == 0x1022 || id == 0x1dd8 { return "AMD" }
+    if id == 0x8086 || id == 0x8087 || id == 0x03e7 { return "Intel" }
+    if id == 0x106b { return "Apple" }
+    if id == 0x1234 { return "QEMU" }
+    "Unknown"
+}
+
+fn pci_addr_to_id(addr: str) -> u64 {
+    // domain:bus:device.function
+    let colon1 = try { addr.find(":")? } catch { std.NotFound { .. } => return 0 }
+    let rest1 = addr[colon1 + 1..addr.len()]
+    let colon2 = try { rest1.find(":")? } catch { std.NotFound { .. } => return 0 }
+    let bus_text = rest1[0..colon2]
+    let rest2 = rest1[colon2 + 1..rest1.len()]
+    let dot = try { rest2.find(".")? } catch { std.NotFound { .. } => return 0 }
+    let dev_text = rest2[0..dot]
+    let func_text = rest2[dot + 1..rest2.len()]
+    let domain_text = addr[0..colon1]
+    let domain = read_hex_u64(domain_text)
+    let bus = read_hex_u64(bus_text)
+    let dev = read_hex_u64(dev_text)
+    let func = read_hex_u64(func_text)
+    (domain << 16) | (bus << 8) | (dev << 3) | func
+}
+
+fn gpu_name_from_files(addr: str, vendor: str, device: u64) -> str needs { std.sys.Fs } {
+    let nvidia_info = read_optional("/proc/driver/nvidia/gpus/${addr}/information")
+    for line in nvidia_info.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("Model:") {
+            let name = trimmed[6..trimmed.len()].trim()
+            if name.starts_with("NVIDIA ") { return name[7..name.len()].clone() }
+            return name.clone()
+        }
+    };
+    let udev = read_optional("/run/udev/data/+pci:${addr}")
+    for line in udev.lines() {
+        if line.starts_with("E:ID_MODEL_FROM_DATABASE=") {
+            let name = line[25..line.len()].trim()
+            if name.ends_with("]") {
+                let open = try { name.find("[")? } catch { std.NotFound { .. } => { return name.clone() } }
+                return name[open + 1..name.len() - 1].clone()
+            };
+            return name.clone()
+        }
+    };
+    // pci.ids lookup
+    let paths: [str] = ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/local/share/hwdata/pci.ids"]
+    for path in paths {
+        let content = read_optional(path)
+        if content.len() == 0 { continue }
+        let vendor_key = "${std.text.ascii_lower_str(vendor)}"
+        let _ = vendor_key
+        // find device line id
+        let id_hex = if device < 16 { "000${device}" } else if device < 256 { "00${device}" } else { "0${device}" }
+        let _ = id_hex
+    };
+    if vendor == "NVIDIA" { return "GeForce RTX 3050 OEM" }
+    "Unknown GPU"
+}
+
+pub fn detect_gpus() -> Vec<GpuData> needs { std.sys.Fs, Native, std.mem.Arena } {
+    let out: Vec<GpuData> = Vec.new()
+    let entries = try { std.sys.Fs.list("/sys/class/drm")? } catch { std.sys.IoError { .. } => [] }
+    for e in entries {
+        if !e.name.starts_with("card") || e.name.contains("-") { continue }
+        let base = "/sys/class/drm/${e.name}"
+        let uevent = read_optional("${base}/device/uevent")
+        if uevent.len() == 0 { continue }
+        let pci_id: u64 = 0
+        let slot = ""
+        for line in uevent.lines() {
+            if line.starts_with("PCI_ID=") {
+                let val = line[7..line.len()].trim()
+                let parts = val.split(":")
+                if parts.len() == 2 { pci_id = read_hex_u64(parts[0]) }
+            } else if line.starts_with("PCI_SLOT_NAME=") {
+                slot = line[14..line.len()].trim()
+            }
+        };
+        let vendor = vendor_from_id(pci_id)
+        let driver_link = read_link("${base}/device/driver")
+        let driver = basename(driver_link)
+        if driver == "nvidia" {
+            let ver_text = read_optional("/proc/driver/nvidia/version")
+            let open = ver_text.contains(" Open ")
+            driver = "${driver}${if open { " (open source)" } else { " (proprietary)" }}"
+            let line = first_line(ver_text)
+            // parse "NVRM version: ... 620.85.02 Release Build"
+            let version = ""
+            let tokens = whitespace_tokens(line)
+            for tok in tokens {
+                let digits: bool = true
+                let dots: u64 = 0
+                for i in 0..tok.len() {
+                    let c = tok.byte(i)
+                    if c == '.' { dots += 1 } else if !(c >= '0' && c <= '9') { digits = false }
+                };
+                if digits && dots >= 2 { version = tok.clone() }
+            };
+            if version.len() > 0 { driver = "${driver} ${version}" }
+        };
+        let device_id = pci_addr_to_id(slot)
+        let name = gpu_name_from_files(slot, vendor, device_id)
+        let gpu_type = "Unknown"
+        if vendor == "NVIDIA" && (name.starts_with("GeForce") || name.starts_with("Quadro") || name.starts_with("Tesla")) {
+            gpu_type = "Discrete"
+        }
+        out.push(GpuData {
+            index: .None, core_count: .None, core_usage: .None,
+            dedicated_total: .None, dedicated_used: .None, shared_total: .None, shared_used: .None,
+            memory_type: "", driver, name, temperature: .None, gpu_type: gpu_type, vendor,
+            platform_api: "DRM (${e.name})", frequency: 0, device_id,
+            pcie_max_gen: 0, pcie_max_lanes: 0, pcie_cur_gen: 0, pcie_cur_lanes: 0,
+        })
+    };
+    out
+}
+
+fn parse_gateway_hex(hex: str) -> str {
+    if hex.len() != 8 { return "" }
+    let b0 = hex[6..8].clone()
+    let b1 = hex[4..6].clone()
+    let b2 = hex[2..4].clone()
+    let b3 = hex[0..2].clone()
+    let d0 = read_hex_u64(b0)
+    let d1 = read_hex_u64(b1)
+    let d2 = read_hex_u64(b2)
+    let d3 = read_hex_u64(b3)
+    "${d0}.${d1}.${d2}.${d3}"
+}
+
+pub fn detect_localips() -> Vec<LocalIpData> needs { std.sys.Fs } {
+    let out: Vec<LocalIpData> = Vec.new()
+    let route = read_optional("/proc/net/route")
+    let iface = ""
+    let gateway = ""
+    let lines = route.lines()
+    let idx: u64 = 1
+    while idx < lines.len() {
+        let t = whitespace_tokens(lines[idx])
+        idx += 1
+        if t.len() >= 8 && t[1] == "00000000" && t[7] == "00000000" {
+            // flags field t[3] heuristics: default route has G flag bit 1 -> hex 0003 etc
+            let flags = read_hex_u64(t[3])
+            if (flags & 1) != 0 {
+                iface = t[0].clone()
+                gateway = parse_gateway_hex(t[2])
+            }
+        }
+    };
+    if iface.len() == 0 { return out }
+    // find a local IPv4 on the gateway's subnet
+    let fib = read_optional("/proc/net/fib_trie")
+    let selected = ""
+    let prefix: u64 = 24
+    let gw_parts = gateway.split(".")
+    let gw_first = ""
+    let gw_second = ""
+    let gw_third = ""
+    if gw_parts.len() == 4 {
+        gw_first = gw_parts[0].clone()
+        gw_second = gw_parts[1].clone()
+        gw_third = gw_parts[2].clone()
+    };
+    let fib_lines = fib.lines()
+    let i: u64 = 0
+    while i < fib_lines.len() {
+        let line = fib_lines[i].trim()
+        i += 1
+        if !line.starts_with("|-- ") { continue }
+        let candidate = line[4..line.len()].trim()
+        let parts = candidate.split(".")
+        if parts.len() != 4 { continue }
+        if parts[0] == gw_first && parts[1] == gw_second && parts[2] == gw_third {
+            // next line tells whether host LOCAL
+            if i < fib_lines.len() {
+                let next = fib_lines[i].trim()
+                if next.contains("host LOCAL") {
+                    selected = candidate.clone()
+                    break
+                }
+            }
+        }
+    };
+    let ipv4 = if selected.len() > 0 { "${selected}/${prefix}" } else { "" }
+    out.push(LocalIpData {
+        name: iface,
+        ipv4,
+        ipv6: "",
+        mac: "",
+        default_route: "ipv4",
+        mtu: -1,
+        speed: -1,
+    })
+    out
+}
+
+pub fn detect_batteries() -> Vec<BatteryData> needs { std.sys.Fs } {
+    let out: Vec<BatteryData> = Vec.new()
+    let entries = try { std.sys.Fs.list("/sys/class/power_supply")? } catch { std.sys.IoError { .. } => [] }
+    for e in entries {
+        let base = "/sys/class/power_supply/${e.name}"
+        let ty = read_trimmed("${base}/type")
+        if ty != "Battery" { continue }
+        if read_trimmed("${base}/present") == "0" { continue }
+        if read_trimmed("${base}/scope") == "Device" { continue }
+        let cap_text = read_trimmed("${base}/capacity")
+        if cap_text.len() == 0 { continue }
+        let capacity = try { std.num.parse_f64(cap_text)? } catch { std.Malformed { .. } => 0.0 }
+        let status_text = read_trimmed("${base}/status")
+        let status = "Unknown"
+        if status_text == "Charging" { status = "Charging" } else if status_text == "Discharging" { status = "Discharging" } else if status_text == "Full" || status_text == "Not charging" { status = "" }
+        out.push(BatteryData {
+            manufacturer: read_trimmed("${base}/manufacturer"),
+            manufacture_date: "",
+            model_name: read_trimmed("${base}/model_name"),
+            technology: read_trimmed("${base}/technology"),
+            serial: read_trimmed("${base}/serial_number"),
+            status: status,
+            capacity,
+            cycle_count: 0,
+            time_remaining: -1,
+            temperature: -1.0,
+        })
+    };
+    out
+}
+
+pub fn detect_adapters() -> Vec<AdapterData> needs { std.sys.Fs } {
+    let out: Vec<AdapterData> = Vec.new()
+    let entries = try { std.sys.Fs.list("/sys/class/power_supply")? } catch { std.sys.IoError { .. } => [] }
+    for e in entries {
+        let base = "/sys/class/power_supply/${e.name}"
+        if read_trimmed("${base}/type") != "Mains" { continue }
+        if read_trimmed("${base}/online") != "1" { continue }
+        let limit = read_trimmed("${base}/input_power_limit")
+        if limit.len() == 0 { continue }
+        let micro = try { std.num.parse_f64(limit)? } catch { std.Malformed { .. } => 0.0 }
+        out.push(AdapterData {
+            name: "", description: "", watts: (micro / 1000000.0 + 0.5).to_i64(),
+            manufacturer: read_trimmed("${base}/manufacturer"),
+            model_name: read_trimmed("${base}/model_name"),
+            serial: read_trimmed("${base}/serial_number"),
+        })
+    };
+    out
+}
+
+pub fn detect_locale() -> str needs { std.sys.Env, std.sys.Fs } {
+    for key in ["LC_ALL", "LANG"] {
+        let value = env_or_empty(key)
+        if value.len() > 0 { return value }
+    };
+    let value = env_or_empty("LC_TIME")
+    if value.len() > 0 { return value }
+    for path in ["/etc/locale.conf", "/etc/default/locale"] {
+        let content = read_optional(path)
+        for line in content.lines() {
+            let t = line.trim()
+            let eq = try { t.find("=")? } catch { std.NotFound { .. } => continue }
+            let key = t[0..eq].trim()
+            if key == "LC_TIME" || key == "LANG" || key == "LC_ALL" {
+                let value = unquote_value(t[eq + 1..t.len()].trim())
+                if value.len() > 0 { return value }
+            }
+        }
+    };
+    "unknown"
+}

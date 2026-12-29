@@ -1,0 +1,719 @@
+namespace bloodfetch
+
+pub struct DsData {
+    pub wm_process_name: str
+    pub wm_pretty_name: str
+    pub wm_protocol_name: str
+    pub de_process_name: str
+    pub de_pretty_name: str
+}
+
+fn wayland_reachable() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let runtime = env_or_empty("XDG_RUNTIME_DIR")
+    if runtime.len() == 0 { return false }
+    let display = env_or_empty("WAYLAND_DISPLAY")
+    let name = if display.len() > 0 { display } else { "wayland-0" }
+    try { std.sys.Fs.exists("${runtime}/${name}")? } catch { std.sys.IoError { .. } => false }
+}
+
+fn protocol_from_env() -> str needs { std.sys.Env } {
+    let session = env_or_empty("XDG_SESSION_TYPE")
+    if session.len() > 0 {
+        let lower = std.text.ascii_lower_str(session)
+        if lower == "wayland" { return "Wayland" }
+        if lower == "x11" || lower == "xorg" { return "X11" }
+        if lower == "tty" { return "TTY" }
+    };
+    if env_or_empty("WAYLAND_DISPLAY").len() > 0 || std.sys.Env.var("WAYLAND_SOCKET").is_some() {
+        return "Wayland"
+    };
+    if env_or_empty("DISPLAY").len() > 0 { return "X11" }
+    if env_or_empty("TERM") == "linux" { return "TTY" }
+    ""
+}
+
+fn map_de(name: str, mode: str) -> (str, str) {
+    let lower = std.text.ascii_lower_str(name)
+    if lower == "gnome" || lower == "ubuntu:gnome" || lower == "ubuntu" || lower == "gnome-shell" {
+        return ("gnome-shell", if mode == "classic" { "GNOME Classic" } else { "GNOME" })
+    };
+    if lower == "kde" || lower == "plasma" || lower == "plasmashell" || lower == "plasmawayland" {
+        return ("plasmashell", "KDE Plasma")
+    };
+    if lower == "x-cinnamon" || lower == "cinnamon" {
+        return ("cinnamon", "Cinnamon")
+    };
+    if lower == "xfce" || lower == "xfce4" || lower == "xfce4-session" || lower == "x-xfce" || lower == "x-xfce4" {
+        return ("xfce4-session", "Xfce4")
+    };
+    if lower == "mate" || lower == "mate-session" || lower == "x-mate" {
+        return ("mate-session", "Mate")
+    };
+    if lower == "lxqt" || lower == "lxqt-session" || lower == "x-lxqt" {
+        return ("lxqt-session", "LXQt")
+    };
+    if lower == "budgie" || lower == "budgie-desktop" || lower == "x-budgie" || lower == "budgie:gnome" {
+        return ("budgie-desktop", "Budgie")
+    };
+    if lower == "unity" || lower == "unity:unity" {
+        return ("unity-session", "Unity")
+    };
+    ("", "")
+}
+
+fn map_wm_pretty(name: str) -> str {
+    let lower = std.text.ascii_lower_str(name)
+    if lower == "kwin" || lower.starts_with("kwin_") || lower.ends_with("-kwin_wayland") || lower.ends_with("-kwin_x11") { return "KWin" }
+    if lower == "gnome-shell" || lower == "gnome shell" || lower == "gnome-session-binary" || lower == "mutter" { return "Mutter" }
+    if lower == "cinnamon" || lower.starts_with("cinnamon-") || lower == "muffin" || lower == "mutter (muffin)" { return "Muffin" }
+    if lower == "sway" { return "Sway" }
+    if lower == "weston" { return "Weston" }
+    if lower == "wayfire" { return "Wayfire" }
+    if lower == "openbox" { return "Openbox" }
+    if lower == "xfwm4" { return "Xfwm4" }
+    if lower == "marco" || lower == "metacity (marco)" { return "Marco" }
+    if lower == "hyprland" { return "Hyprland" }
+    if lower == "dwm" { return "dwm" }
+    if lower == "bspwm" { return "bspwm" }
+    if lower == "qtile" { return "Qtile" }
+    if lower == "icewm" { return "IceWM" }
+    ""
+}
+
+fn ds_env_token() -> str needs { std.sys.Env } {
+    for key in ["XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "CURRENT_DESKTOP", "SESSION_DESKTOP", "DESKTOP_SESSION"] {
+        let value = env_or_empty(key)
+        if value.len() > 0 { return value }
+    };
+    if std.sys.Env.var("KDE_FULL_SESSION").is_some() || std.sys.Env.var("KDE_SESSION_VERSION").is_some() { return "KDE" }
+    if std.sys.Env.var("GNOME_DESKTOP_SESSION_ID").is_some() { return "GNOME" }
+    if std.sys.Env.var("HYPRLAND_CMD").is_some() { return "Hyprland" }
+    if std.sys.Env.var("SWAYSOCK").is_some() { return "Sway" }
+    ""
+}
+
+fn scan_ds_processes(mut ds: DsData) needs { std.sys.Fs, Native, std.mem.Arena } {
+    let entries = try { std.sys.Fs.list("/proc")? } catch { std.sys.IoError { .. } => return }
+    for e in entries {
+        if e.name.len() == 0 { continue }
+        let c = e.name.byte(0)
+        if c < '0' || c > '9' { continue }
+        let exe_path = read_link("/proc/${e.name}/exe")
+        let name = if exe_path.len() > 0 { basename(exe_path) } else { read_trimmed("/proc/${e.name}/comm") }
+        if name.len() == 0 { continue }
+        if ds.de_pretty_name.len() == 0 {
+            let lower = std.text.ascii_lower_str(name)
+            if lower == "gnome-shell" || lower == "gnome-session-binary" {
+                ds.de_process_name = "gnome-shell"
+                ds.de_pretty_name = "GNOME"
+            } else if lower == "plasmashell" {
+                ds.de_process_name = "plasmashell"
+                ds.de_pretty_name = "KDE Plasma"
+            } else if lower == "xfce4-session" {
+                ds.de_process_name = "xfce4-session"
+                ds.de_pretty_name = "Xfce4"
+            } else if lower == "cinnamon" {
+                ds.de_process_name = "cinnamon"
+                ds.de_pretty_name = "Cinnamon"
+            } else if lower == "mate-session" {
+                ds.de_process_name = "mate-session"
+                ds.de_pretty_name = "Mate"
+            }
+        };
+        if ds.wm_pretty_name.len() == 0 {
+            let pretty = map_wm_pretty(name)
+            if pretty.len() > 0 {
+                ds.wm_process_name = name.clone()
+                ds.wm_pretty_name = pretty
+            }
+        };
+        if ds.de_pretty_name.len() > 0 && ds.wm_pretty_name.len() > 0 { break }
+    };
+}
+
+pub fn detect_ds() -> DsData needs { std.sys.Fs, std.sys.Env, Native, std.mem.Arena } {
+    let protocol = if wayland_reachable() { "Wayland" } else { protocol_from_env() }
+    let ds = DsData { wm_process_name: "", wm_pretty_name: "", wm_protocol_name: protocol, de_process_name: "", de_pretty_name: "" }
+    if std.text.ascii_lower_str(ds.wm_protocol_name) == "tty" { return ds }
+    let env_token = ds_env_token()
+    if env_token.len() > 0 {
+        let lower = std.text.ascii_lower_str(env_token)
+        if lower == "gnome" || lower == "ubuntu:gnome" || lower == "ubuntu" || lower == "gnome-shell" {
+            let mode = env_or_empty("GNOME_SHELL_SESSION_MODE")
+            let (dp, dpn) = map_de(env_token, mode)
+            ds.de_process_name = dp
+            ds.de_pretty_name = dpn
+        } else {
+            let (dp, dpn) = map_de(env_token, "")
+            ds.de_process_name = dp
+            ds.de_pretty_name = dpn
+        };
+        let wm_pretty = map_wm_pretty(env_token)
+        if wm_pretty.len() > 0 {
+            ds.wm_process_name = env_token.clone()
+            ds.wm_pretty_name = wm_pretty
+        }
+    };
+    if ds.de_pretty_name.len() == 0 || ds.wm_pretty_name.len() == 0 {
+        scan_ds_processes(mut ds)
+    };
+    if ds.de_pretty_name.len() == 0 && env_token.len() > 0 {
+        ds.de_process_name = env_token.clone()
+        ds.de_pretty_name = env_token.clone()
+    };
+    if ds.wm_pretty_name.len() == 0 && env_token.len() > 0 {
+        ds.wm_process_name = env_token.clone()
+        ds.wm_pretty_name = env_token
+    };
+    ds
+}
+
+pub fn gtk_theme() -> str needs { Gio, std.mem.Arena } {
+    gsettings_string("org.gnome.desktop.interface", "gtk-theme")
+}
+
+pub fn gtk_icons() -> str needs { Gio, std.mem.Arena } {
+    gsettings_string("org.gnome.desktop.interface", "icon-theme")
+}
+
+pub fn gtk_font() -> str needs { Gio, std.mem.Arena } {
+    gsettings_string("org.gnome.desktop.interface", "font-name")
+}
+
+pub fn gtk_cursor_theme() -> str needs { Gio, std.mem.Arena } {
+    gsettings_string("org.gnome.desktop.interface", "cursor-theme")
+}
+
+pub fn gtk_cursor_size() -> i32 needs { Gio, std.mem.Arena } {
+    gsettings_int("org.gnome.desktop.interface", "cursor-size", 24)
+}
+
+pub fn parse_gtk(a: str, b: str, c: str) -> str {
+    if a.len() > 0 && b.len() > 0 && c.len() > 0 {
+        let l = std.text.ascii_lower_str(a)
+        if l == std.text.ascii_lower_str(b) && l == std.text.ascii_lower_str(c) {
+            return "${c} [GTK2/3/4]"
+        };
+        if l == std.text.ascii_lower_str(b) {
+            return "${b} [GTK2/3], ${c} [GTK4]"
+        };
+        if std.text.ascii_lower_str(b) == std.text.ascii_lower_str(c) {
+            return "${a} [GTK2], ${c} [GTK3/4]"
+        };
+        return "${a} [GTK2], ${b} [GTK3], ${c} [GTK4]"
+    };
+    if a.len() > 0 && b.len() > 0 {
+        if std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) { return "${b} [GTK2/3]" };
+        return "${a} [GTK2], ${b} [GTK3]"
+    };
+    if a.len() > 0 && c.len() > 0 {
+        if std.text.ascii_lower_str(a) == std.text.ascii_lower_str(c) { return "${c} [GTK2/4]" };
+        return "${a} [GTK2], ${c} [GTK4]"
+    };
+    if b.len() > 0 && c.len() > 0 {
+        if std.text.ascii_lower_str(b) == std.text.ascii_lower_str(c) { return "${c} [GTK3/4]" };
+        return "${b} [GTK3], ${c} [GTK4]"
+    };
+    if a.len() > 0 { return "${a} [GTK2]" };
+    if b.len() > 0 { return "${b} [GTK3]" };
+    if c.len() > 0 { return "${c} [GTK4]" };
+    ""
+}
+
+pub fn pretty_font(raw: str) -> str {
+    let t = raw.trim()
+    if t.len() == 0 { return "" }
+    let last_space = rfind_byte(t, ' ')
+    if last_space is .None { return t.clone() }
+    let at = last_space ?? 0
+    let name = if at > 0 { t[0..at].trim() } else { "" }
+    let size = t[at + 1..t.len()].trim()
+    if name.len() > 0 && size.len() > 0 {
+        return "${name} (${size}pt)"
+    };
+    t.clone()
+}
+
+pub fn gnome_shell_version_file() -> str needs { std.sys.Fs } {
+    let data = read_binary("/usr/bin/gnome-shell")
+    if data.len() == 0 { return "" }
+    let idx_opt = find_bytes(data, "GNOME Shell %s", 0)
+    if idx_opt is .None { return "" }
+    let idx = idx_opt ?? 0
+    if idx == 0 { return "" }
+    // find the NUL immediately before the version string
+    let end = idx - 1
+    while end > 0 && data[end] == 0 { end -= 1 }
+    // `end` points at last nonzero char of version (usually NUL at idx-1)
+    let start = end
+    while start > 0 && data[start - 1] != 0 { start -= 1 }
+    let len = end - start + 1
+    if end < start || len == 0 || len > 32 { return "" }
+    let text = std.text.from_utf8_slice(data[start..end + 1]) ?? ""
+    let t = text.trim().clone()
+    if t.len() == 0 { return "" }
+    let c = t.byte(0)
+    if c < '0' || c > '9' { return "" }
+    if !t.contains(".") { return "" }
+    t
+}
+
+pub fn detect_de(ds: DsData) -> DeData needs { Gio, std.sys.Host, std.sys.Fs, std.mem.Arena } {
+    let version: str = ""
+    if ds.de_pretty_name == "GNOME" || ds.de_pretty_name == "GNOME Classic" {
+        version = gnome_shell_version_file()
+        if version.len() == 0 {
+            version = dbus_property_string("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "ShellVersion")
+        }
+    };
+    DeData { process_name: ds.de_process_name.clone(), pretty_name: ds.de_pretty_name.clone(), version }
+}
+
+pub fn detect_wm(ds: DsData) -> WmData {
+    WmData { process_name: ds.wm_process_name.clone(), pretty_name: ds.wm_pretty_name.clone(), protocol_name: ds.wm_protocol_name.clone(), version: "" }
+}
+
+pub fn detect_wm_theme(ds: DsData) -> str needs { Gio, std.mem.Arena } {
+    if ds.wm_pretty_name == "Mutter" {
+        let user_theme = gsettings_string("org.gnome.shell.extensions.user-theme", "name")
+        if user_theme.len() > 0 { return user_theme }
+        let theme = gtk_theme()
+        if theme.len() > 0 { return theme }
+    };
+    ""
+}
+
+pub fn detect_theme(ds: DsData) -> (str, str) needs { Gio, std.sys.Host, std.mem.Arena } {
+    if std.text.ascii_lower_str(ds.wm_protocol_name) == "tty" { return ("", "") }
+    let theme = gtk_theme()
+    ("", parse_gtk(theme.clone(), theme.clone(), theme))
+}
+
+pub fn detect_icons(ds: DsData) -> (str, str) needs { Gio, std.mem.Arena } {
+    if std.text.ascii_lower_str(ds.wm_protocol_name) == "tty" { return ("", "") }
+    let icon = gtk_icons()
+    ("", parse_gtk(icon.clone(), icon.clone(), icon))
+}
+
+pub fn detect_font(ds: DsData) -> (str, Vec<str>) needs { Gio, std.mem.Arena } {
+    let fonts: Vec<str> = Vec.new()
+    if std.text.ascii_lower_str(ds.wm_protocol_name) == "tty" {
+        fonts.push(""); fonts.push(""); fonts.push(""); fonts.push("")
+        return ("", fonts)
+    };
+    let pretty = pretty_font(gtk_font())
+    fonts.push("")
+    fonts.push(pretty.clone())
+    fonts.push(pretty.clone())
+    fonts.push(pretty.clone())
+    ("", fonts)
+}
+
+pub fn font_display(fonts: Vec<str>) -> str {
+    if fonts.len() < 4 { return "" }
+    parse_gtk(fonts[1], fonts[2], fonts[3])
+}
+
+pub fn detect_cursor(ds: DsData) -> (str, str) needs { Gio, std.sys.Env, std.mem.Arena } {
+    if ds.wm_pretty_name == "WSLg" { return ("", "") }
+    if std.text.ascii_lower_str(ds.wm_protocol_name) == "tty" { return ("", "") }
+    let theme = gtk_cursor_theme()
+    if theme.len() > 0 {
+        let size = gtk_cursor_size()
+        return (theme, if size > 0 { "$size" } else { "" })
+    };
+    let env_theme = env_or_empty("XCURSOR_THEME")
+    if env_theme.len() > 0 {
+        return (env_theme, env_or_empty("XCURSOR_SIZE"))
+    };
+    ("", "")
+}
+
+// ---- EDID / displays ----
+
+pub struct Edid {
+    pub width: u64
+    pub height: u64
+    pub refresh: f64
+    pub preferred_refresh: f64
+    pub name: str
+    pub physical_w: u64
+    pub physical_h: u64
+    pub bdp_w: u64
+    pub bdp_h: u64
+    pub serial: str
+    pub year: u64
+    pub week: u64
+    pub hdr: bool
+}
+
+fn read_edid_connector(connector: str) -> Option<Edid> needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list("/sys/class/drm")? } catch { std.sys.IoError { .. } => return .None }
+    let path = ""
+    for e in entries {
+        if e.name.ends_with("-${connector}") && e.name.starts_with("card") {
+            path = "/sys/class/drm/${e.name}/edid"
+            break
+        }
+    };
+    if path.len() == 0 { return .None }
+    let data = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => return .None }
+    if data.len() < 128 { return .None }
+    if !(data[0] == 0 && data[1] == 0xff && data[2] == 0xff && data[3] == 0xff && data[4] == 0xff && data[5] == 0xff && data[6] == 0xff && data[7] == 0) { return .None }
+    let sum: u64 = 0
+    for i in 0..128 { sum = (sum + data[i].to_u64()) & 0xff }
+    if sum != 0 { return .None }
+    // Preferred detailed timing descriptor.
+    let width: u64 = 0
+    let height: u64 = 0
+    let refresh: f64 = 0.0
+    let physical_w: u64 = 0
+    let physical_h: u64 = 0
+    let i: u64 = 0x36
+    while i + 18 <= 0x7e && i + 18 <= data.len() {
+        let pixclk: u64 = (data[i + 1].to_u64() << 8) | data[i].to_u64()
+        if pixclk != 0 {
+            let ha = data[i + 2].to_u64() + ((data[i + 4] & 0xf0).to_u64() << 4)
+            let hb = data[i + 3].to_u64() + ((data[i + 4] & 0x0f).to_u64() << 8)
+            let va = data[i + 5].to_u64() + ((data[i + 7] & 0xf0).to_u64() << 4)
+            let vb = data[i + 6].to_u64() + ((data[i + 7] & 0x0f).to_u64() << 8)
+            if ha + hb > 0 && va + vb > 0 {
+                width = ha
+                height = va
+                refresh = (pixclk.to_f64() * 10000.0) / (ha + hb).to_f64() / (va + vb).to_f64()
+                physical_w = ((data[i + 14] & 0xf0).to_u64() << 4) + data[i + 12].to_u64()
+                physical_h = ((data[i + 14] & 0x0f).to_u64() << 8) + data[i + 13].to_u64()
+                break
+            }
+        };
+        i += 18
+    };
+    let bdp_w = data[21].to_u64() * 10
+    let bdp_h = data[22].to_u64() * 10
+    if width == 0 || height == 0 { return .None }
+    let name: str = ""
+    let serial: str = ""
+    let off: u64 = 0x36
+    while off + 18 <= 0x7e {
+        if data[off] == 0 && data[off + 1] == 0 {
+            let kind = data[off + 3]
+            if kind == 0xfc {
+                let b: std.bytes.Bytes = std.bytes.Bytes.new()
+                for j in 0..13u64 {
+                    let c = data[off + 5 + j]
+                    if c == 0 || c == 0x0a { break }
+                    b.push_byte(c)
+                };
+                let raw: str = b.to_str() ?? ""
+                if raw.trim().len() > 0 && name.len() == 0 { name = raw.trim().clone() }
+            } else if kind == 0xff {
+                let b: std.bytes.Bytes = std.bytes.Bytes.new()
+                for j in 0..13u64 {
+                    let c = data[off + 5 + j]
+                    if c == 0 || c == 0x0a { break }
+                    b.push_byte(c)
+                };
+                let raw: str = b.to_str() ?? ""
+                if raw.trim().len() > 0 && serial.len() == 0 { serial = raw.trim().clone() }
+            }
+        };
+        off += 18
+    };
+    if name.len() == 0 {
+        let l1 = (data[8] >> 2) & 0x1f
+        let l2 = ((data[8] & 3) << 3) | ((data[9] & 0xe0) >> 5)
+        let l3 = data[9] & 0x1f
+        let c1 = (l1.to_u64() + 64).to_u8()
+        let c2 = (l2.to_u64() + 64).to_u8()
+        let c3 = (l3.to_u64() + 64).to_u8()
+        name = "${c1.to_u32()}${c2.to_u32()}${c3.to_u32()}"
+    };
+    let year: u64 = if data[17] > 0 && data[17] < 0xff { data[17].to_u64() + 1990 } else { 0 }
+    let week: u64 = if year > 0 { data[16].to_u64() } else { 0 }
+    if week == 0xff { week = 0 }
+    let hdr = false
+    let base: u64 = 128
+    while base + 128 <= data.len() {
+        if data[base] == 0x02 && data[base + 1] >= 3 && data[base + 2] > 4 {
+            let end = if data[base + 2].to_u64() < 127 { data[base + 2].to_u64() } else { 127 }
+            let j: u64 = 4
+            while j + 1 < end {
+                let blen = (data[base + j] & 0x1f).to_u64()
+                if blen > 0 && ((data[base + j] & 0xe0) >> 5) == 7 {
+                    let ext = data[base + j + 1]
+                    if ext == 6 || ext == 7 { hdr = true }
+                };
+                j += blen + 1
+            }
+        };
+        base += 128
+    };
+    .Some(Edid {
+        width, height, refresh, preferred_refresh: refresh, name,
+        physical_w, physical_h, bdp_w, bdp_h, serial, year, week, hdr,
+    })
+}
+
+fn generate_display_id(name: str) -> u64 {
+    let id: u64 = 0
+    let bytes_len = name.len()
+    let start = if bytes_len > 8 { bytes_len - 8 } else { 0 }
+    let shift: u64 = 0
+    for i in start..bytes_len {
+        id |= name.byte(i).to_u64() << shift
+        shift += 8
+    };
+    id
+}
+
+fn parse_f64_text(text: str) -> f64 {
+    try { std.num.parse_f64(text)? } catch { std.Malformed { .. } => 0.0 }
+}
+
+fn parse_u64_text(text: str) -> u64 {
+    try { std.num.parse_u64(text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+}
+
+fn format_refresh_mhz(mhz: u64) -> str {
+    let whole = mhz / 1000
+    let frac = mhz % 1000
+    if frac == 0 { return "${whole}.0" }
+    let f3 = if frac < 10 { "00${frac}" } else if frac < 100 { "0${frac}" } else { "${frac}" }
+    let end = f3.len()
+    while end > 0 && f3.byte(end - 1) == '0' { end -= 1 }
+    "${whole}.${f3[0..end]}"
+}
+
+fn detect_displays_drm() -> Vec<DisplayData> needs { Gio, std.sys.Fs, std.sys.Env, std.mem.Arena } {
+    let out: Vec<DisplayData> = Vec.new()
+    let (mut_w, mut_h, mut_mhz) = mutter_mode()
+    let w: u64 = mut_w
+    let h: u64 = mut_h
+    let mhz: u64 = mut_mhz
+    if w == 0 || h == 0 {
+        let (dw, dh, dmhz) = drm_current()
+        w = dw; h = dh; mhz = dmhz
+    };
+    if w == 0 || h == 0 { return out }
+    let entries = try { std.sys.Fs.list("/sys/class/drm")? } catch { std.sys.IoError { .. } => return out }
+    let connector: str = ""
+    for e in entries {
+        if !e.name.starts_with("card") || !e.name.contains("-") { continue }
+        let status = read_trimmed("/sys/class/drm/${e.name}/status")
+        let enabled = read_trimmed("/sys/class/drm/${e.name}/enabled")
+        if status == "connected" || enabled == "enabled" {
+            let dash = try { e.name.find("-")? } catch { std.NotFound { .. } => continue }
+            connector = e.name[dash + 1..e.name.len()].clone()
+            break
+        }
+    };
+    if connector.len() == 0 { return out }
+    let edid_opt = read_edid_connector(connector)
+    let edid = if edid_opt is .Some(v) { v } else { Edid { width: w, height: h, refresh: 0.0, preferred_refresh: 0.0, name: connector.clone(), physical_w: 0, physical_h: 0, bdp_w: 0, bdp_h: 0, serial: "", year: 0, week: 0, hdr: false } }
+    let display_name = if edid.name.len() > 0 { edid.name.clone() } else { connector.clone() }
+    let built_in = connector.contains("eDP") || connector.contains("LVDS")
+    let platform = if wayland_reachable() { "wayland-mutter" } else { "sysfs-drm" }
+    out.push(DisplayData {
+        id: generate_display_id(connector),
+        name: display_name,
+        primary: true,
+        width: w, height: h,
+        refresh: (mhz.to_f64() / 1000.0),
+        refresh_text: format_refresh_mhz(mhz),
+        dpi: 96,
+        preferred_width: edid.width,
+        preferred_height: edid.height,
+        preferred_refresh: edid.preferred_refresh,
+        preferred_refresh_text: format_float(edid.preferred_refresh),
+        physical_width: edid.bdp_w,
+        physical_height: edid.bdp_h,
+        rotation: 0,
+        bit_depth: 0,
+        hdr_status: if edid.hdr { "Supported" } else { "Unsupported" },
+        display_type: if built_in { "Built-in" } else { "External" },
+        manufacture_year: edid.year,
+        manufacture_week: edid.week,
+        serial: edid.serial,
+        platform_api: platform,
+    })
+    out
+}
+
+pub fn detect_displays() -> Vec<DisplayData> needs { Gio, std.sys.Host, std.sys.Env, std.mem.Arena, std.sys.Fs } {
+    let fast = detect_displays_drm()
+    if fast.len() > 0 { return fast }
+    let out: Vec<DisplayData> = Vec.new()
+    let text = gdbus_call_text("org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig", "org.gnome.Mutter.DisplayConfig", "GetCurrentState")
+    if text.len() > 0 {
+        let hs = try { text.find("(('")? } catch { std.NotFound { .. } => std.u64.MAX }
+        if hs != std.u64.MAX {
+            let header_start = hs + 3
+            let header_end_rel = try { text[header_start..text.len()].find("')")? } catch { std.NotFound { .. } => std.u64.MAX }
+            if header_end_rel != std.u64.MAX {
+                let header_end = header_start + header_end_rel
+                let header = text[header_start..header_end].clone()
+                let hf = header.split("', '")
+                if hf.len() >= 3 {
+                    let connector = hf[0].clone()
+                    let model = hf[2].clone()
+                    let serial_from_mutter = ""
+                    if hf.len() >= 4 { serial_from_mutter = hf[3].trim().clone() }
+                    let region_text = text[header_end..text.len()].clone()
+                    let marker = try { region_text.find("'is-current': <true>")? } catch { std.NotFound { .. } => std.u64.MAX }
+                    if marker != std.u64.MAX {
+                        let mode = ""
+                        let before = region_text[0..marker]
+                        let rs_opt = rfind_sub(before, "('")
+                        if rs_opt is .Some(rs) {
+                            let name_start = rs + 2
+                            if name_start < before.len() && before.byte(name_start) == '\'' { name_start += 1 }
+                            let quote = try { before[name_start..before.len()].find("'")? } catch { std.NotFound { .. } => 0 }
+                            if quote > 0 { mode = before[name_start..name_start + quote].clone() }
+                        };
+                        let at = try { mode.find("@")? } catch { std.NotFound { .. } => std.u64.MAX }
+                        let x = try { mode.find("x")? } catch { std.NotFound { .. } => std.u64.MAX }
+                        if at != std.u64.MAX && x != std.u64.MAX && x < at {
+                            let width = parse_u64_text(mode[0..x])
+                            let height = parse_u64_text(mode[x + 1..at])
+                            let refresh = parse_f64_text(mode[at + 1..mode.len()])
+                            let edid_opt = read_edid_connector(connector)
+                            let edid = if edid_opt is .Some(val) { val } else { Edid { width: 0, height: 0, refresh: 0.0, preferred_refresh: 0.0, name: model.clone(), physical_w: 0, physical_h: 0, bdp_w: 0, bdp_h: 0, serial: "", year: 0, week: 0, hdr: false } }
+                            let display_name = if edid.name.len() > 0 { edid.name } else { model }
+                            let hdr_status = "Unsupported"
+                            if region_text.contains("'color-mode': <1>") {
+                                hdr_status = "Enabled"
+                            } else if region_text.contains("'supported-color-modes': <[1") || region_text.contains(", 1") && region_text.contains("supported-color-modes") {
+                                hdr_status = "Supported"
+                            } else if edid.hdr {
+                                hdr_status = "Supported"
+                            };
+                            let built_in = connector.contains("eDP") || connector.contains("LVDS")
+                            let serial = if serial_from_mutter.len() > 0 && serial_from_mutter != "unknown" { serial_from_mutter } else { edid.serial }
+                            out.push(DisplayData {
+                                id: generate_display_id(connector),
+                                name: display_name,
+                                primary: true,
+                                width, height, refresh,
+                                refresh_text: format_float(refresh),
+                                dpi: 96,
+                                preferred_width: edid.width,
+                                preferred_height: edid.height,
+                                preferred_refresh: edid.preferred_refresh,
+                                preferred_refresh_text: format_float(edid.preferred_refresh),
+                                physical_width: edid.bdp_w,
+                                physical_height: edid.bdp_h,
+                                rotation: 0,
+                                bit_depth: 0,
+                                hdr_status: hdr_status,
+                                display_type: if built_in { "Built-in" } else { "External" },
+                                manufacture_year: edid.year,
+                                manufacture_week: edid.week,
+                                serial,
+                                platform_api: "wayland-mutter",
+                            })
+                        }
+                    }
+                }
+            }
+        }
+        if out.len() > 0 { return out }
+    };
+    // sysfs fallback
+    let entries = try { std.sys.Fs.list("/sys/class/drm")? } catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        if !e.name.starts_with("card") || !e.name.contains("-") { continue }
+        let dash = try { e.name.find("-")? } catch { std.NotFound { .. } => continue }
+        let connector = e.name[dash + 1..e.name.len()].clone()
+        let status = read_trimmed("/sys/class/drm/${e.name}/status")
+        if status != "connected" { continue }
+        let mode = first_line(read_optional("/sys/class/drm/${e.name}/modes"))
+        let at = try { mode.find("x")? } catch { std.NotFound { .. } => continue }
+        let width = parse_u64_text(mode[0..at])
+        let height = parse_u64_text(mode[at + 1..mode.len()])
+        if width == 0 || height == 0 { continue }
+        let edid_opt = read_edid_connector(connector)
+        let edid = if edid_opt is .Some(val) { val } else { Edid { width, height, refresh: 0.0, preferred_refresh: 0.0, name: connector.clone(), physical_w: 0, physical_h: 0, bdp_w: 0, bdp_h: 0, serial: "", year: 0, week: 0, hdr: false } }
+        let built_in = connector.contains("eDP") || connector.contains("LVDS")
+        out.push(DisplayData {
+            id: generate_display_id(connector), name: edid.name, primary: false,
+            width, height, refresh: 0.0, refresh_text: "", dpi: 96,
+            preferred_width: edid.width, preferred_height: edid.height,
+            preferred_refresh: edid.preferred_refresh, preferred_refresh_text: format_float(edid.preferred_refresh),
+            physical_width: edid.bdp_w, physical_height: edid.bdp_h, rotation: 0, bit_depth: 0,
+            hdr_status: if edid.hdr { "Supported" } else { "Unsupported" },
+            display_type: if built_in { "Built-in" } else { "External" },
+            manufacture_year: edid.year, manufacture_week: edid.week, serial: edid.serial,
+            platform_api: "sysfs-drm",
+        })
+    };
+    out
+}
+
+pub fn display_text_value(d: DisplayData) -> str {
+    let value = "${d.width}x${d.height}"
+    let inch = std.f64.hypot(d.physical_width.to_f64(), d.physical_height.to_f64()) / 25.4
+    if inch > 1.0 {
+        value = "${value} in ${(inch + 0.5).to_u64()}\""
+    };
+    if d.refresh > 0.0 {
+        value = "${value}, ${(d.refresh + 0.5).to_u64()} Hz"
+    };
+    "${value} [${d.display_type}]"
+}
+
+pub struct DesktopCache {
+    pub ds: DsData
+    pub de: DeData
+    pub wm: WmData
+    pub wm_theme: str
+    pub theme1: str
+    pub theme2: str
+    pub icons1: str
+    pub icons2: str
+    pub fonts: Vec<str>
+    pub font_display: str
+    pub cursor_theme: str
+    pub cursor_size: str
+    pub displays: Vec<DisplayData>
+}
+
+pub fn empty_desktop() -> DesktopCache {
+    DesktopCache {
+        ds: DsData { wm_process_name: "", wm_pretty_name: "", wm_protocol_name: "", de_process_name: "", de_pretty_name: "" },
+        de: DeData { process_name: "", pretty_name: "", version: "" },
+        wm: WmData { process_name: "", pretty_name: "", protocol_name: "", version: "" },
+        wm_theme: "", theme1: "", theme2: "", icons1: "", icons2: "",
+        fonts: [], font_display: "", cursor_theme: "", cursor_size: "", displays: [],
+    }
+}
+
+pub fn prepare_desktop() -> DesktopCache needs { Gio, std.sys.Host, std.sys.Env, std.sys.Fs, std.mem.Arena, Native } {
+    let ds = detect_ds()
+    let de = detect_de(ds)
+    let wm = detect_wm(ds)
+    let theme = gtk_theme()
+    let icons = gtk_icons()
+    let font_raw = gtk_font()
+    let cursor_theme = gtk_cursor_theme()
+    let cursor_size: i32 = gtk_cursor_size()
+    let dummy_theme = theme.clone()
+    let _ = dummy_theme
+    let wm_theme: str = if wm.pretty_name == "Mutter" {
+        if theme.len() > 0 { theme.clone() } else { "".clone() }
+    } else { "".clone() }
+    let theme2 = parse_gtk(theme.clone(), theme.clone(), theme)
+    let icons2 = parse_gtk(icons.clone(), icons.clone(), icons)
+    let pretty = pretty_font(font_raw)
+    let fonts: Vec<str> = Vec.new()
+    fonts.push("".clone())
+    fonts.push(pretty.clone())
+    fonts.push(pretty.clone())
+    fonts.push(pretty.clone())
+    let fdisplay = font_display(fonts)
+    let csize: str = if cursor_size > 0 { "${cursor_size}" } else { "".clone() }
+    let displays = detect_displays()
+    DesktopCache {
+        ds, de, wm, wm_theme, theme1: "".clone(), theme2, icons1: "".clone(), icons2,
+        fonts, font_display: fdisplay, cursor_theme, cursor_size: csize, displays,
+    }
+}

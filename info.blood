@@ -1,0 +1,235 @@
+namespace bloodfetch
+
+pub struct Row {
+    pub key: Option<str>
+    pub value: str
+    pub kind: RowKind
+}
+
+pub enum RowKind {
+    Value
+    Title
+    Separator
+    Raw
+    Error
+}
+
+pub fn Row.value(key: str, value: str) -> Row {
+    Row { key: .Some(key.clone()), value: value.clone(), kind: .Value }
+}
+
+pub fn Row.title(value: str) -> Row {
+    Row { key: .None, value: value.clone(), kind: .Title }
+}
+
+pub fn Row.separator(value: str) -> Row {
+    Row { key: .None, value: value.clone(), kind: .Separator }
+}
+
+pub fn Row.raw(value: str) -> Row {
+    Row { key: .None, value: value.clone(), kind: .Raw }
+}
+
+pub struct OsData {
+    pub build_id: str
+    pub codename: str
+    pub id: str
+    pub id_like: str
+    pub name: str
+    pub pretty_name: str
+    pub variant: str
+    pub variant_id: str
+    pub version: str
+    pub version_id: str
+}
+
+pub struct HostData {
+    pub family: str
+    pub name: str
+    pub version: str
+    pub sku: str
+    pub vendor: str
+    pub serial: str
+    pub uuid: str
+}
+
+pub struct KernelData {
+    pub sysname: str
+    pub release: str
+    pub version: str
+    pub arch: str
+    pub page_size: u64
+}
+
+pub struct ProcessData {
+    pub process_name: str
+    pub exe: str
+    pub exe_name: str
+    pub exe_path: str
+    pub pretty_name: str
+    pub version: str
+    pub pid: u64
+    pub ppid: u64
+    pub tty: i64
+}
+
+pub struct PackageData {
+    pub dpkg: u64
+    pub flatpak_system: u64
+    pub flatpak_user: u64
+    pub pacman: u64
+    pub apk: u64
+    pub appimage: u64
+    pub emerge: u64
+    pub snap: u64
+    pub tce: u64
+    pub nix_default: u64
+    pub nix_system: u64
+    pub nix_user: u64
+    pub rpm: u64
+    pub rum: u64
+    pub pacman_branch: str
+}
+
+pub struct DeData {
+    pub process_name: str
+    pub pretty_name: str
+    pub version: str
+}
+
+pub struct WmData {
+    pub process_name: str
+    pub pretty_name: str
+    pub protocol_name: str
+    pub version: str
+}
+
+pub struct GtkData {
+    pub theme: str
+    pub icons: str
+    pub font: str
+    pub cursor: str
+    pub cursor_size: str
+}
+
+pub struct DisplayData {
+    pub id: u64
+    pub name: str
+    pub primary: bool
+    pub width: u64
+    pub height: u64
+    pub refresh: f64
+    pub refresh_text: str
+    pub dpi: u64
+    pub preferred_width: u64
+    pub preferred_height: u64
+    pub preferred_refresh: f64
+    pub preferred_refresh_text: str
+    pub physical_width: u64
+    pub physical_height: u64
+    pub rotation: u64
+    pub bit_depth: u64
+    pub hdr_status: str
+    pub display_type: str
+    pub manufacture_year: u64
+    pub manufacture_week: u64
+    pub serial: str
+    pub platform_api: str
+}
+
+pub struct CpuData {
+    pub name: str
+    pub vendor: str
+    pub packages: u64
+    pub cores_physical: u64
+    pub cores_logical: u64
+    pub cores_online: u64
+    pub numa_nodes: u64
+    pub freq_base: u64
+    pub freq_max: u64
+    pub core_type_counts: Vec<u64>
+    pub core_type_freqs: Vec<u64>
+    pub temperature: Option<f64>
+    pub march: Option<str>
+    pub code_name: Option<str>
+    pub technology: Option<str>
+}
+
+pub struct GpuData {
+    pub index: Option<u64>
+    pub core_count: Option<i64>
+    pub core_usage: Option<f64>
+    pub dedicated_total: Option<u64>
+    pub dedicated_used: Option<u64>
+    pub shared_total: Option<u64>
+    pub shared_used: Option<u64>
+    pub memory_type: str
+    pub driver: str
+    pub name: str
+    pub temperature: Option<f64>
+    pub gpu_type: str
+    pub vendor: str
+    pub platform_api: str
+    pub frequency: u64
+    pub device_id: u64
+    pub pcie_max_gen: u64
+    pub pcie_max_lanes: u64
+    pub pcie_cur_gen: u64
+    pub pcie_cur_lanes: u64
+}
+
+pub struct MemoryData {
+    pub total: u64
+    pub used: u64
+}
+
+pub struct SwapItem {
+    pub name: str
+    pub used: u64
+    pub total: u64
+}
+
+pub struct DiskData {
+    pub mount_from: str
+    pub mountpoint: str
+    pub filesystem: str
+    pub name: str
+    pub bytes_total: u64
+    pub bytes_free: u64
+    pub files_total: u64
+    pub files_used: u64
+    pub create_time_ms: u64
+    pub volume_type: u64
+}
+
+pub struct LocalIpData {
+    pub name: str
+    pub ipv4: str
+    pub ipv6: str
+    pub mac: str
+    pub default_route: str
+    pub mtu: i64
+    pub speed: i64
+}
+
+pub struct BatteryData {
+    pub manufacturer: str
+    pub manufacture_date: str
+    pub model_name: str
+    pub technology: str
+    pub serial: str
+    pub status: str
+    pub capacity: f64
+    pub cycle_count: u64
+    pub time_remaining: i64
+    pub temperature: f64
+}
+
+pub struct AdapterData {
+    pub name: str
+    pub description: str
+    pub watts: i64
+    pub manufacturer: str
+    pub model_name: str
+    pub serial: str
+}

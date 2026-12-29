@@ -1,0 +1,33 @@
+namespace bloodfetch
+
+pub struct ConfigModule {
+    pub name: str
+    pub format: Option<str>
+    pub key: Option<str>
+}
+
+pub fn load_config_modules(path: str) -> Vec<ConfigModule> needs { std.sys.Fs, std.mem.Arena } {
+    let out: Vec<ConfigModule> = Vec.new()
+    let raw = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => return out }
+    if raw.len() == 0 { return out }
+    let root = std.json.Cursor.new(raw.view_of())
+    let mods: std.json.Cursor = try { root.field("modules")? } catch { std.json.Bad { .. } => return out }
+    let cur = mods
+    loop {
+        let elem_opt: Option<std.json.Cursor> = try { cur.next_elem()? } catch { std.json.Bad { .. } => .None }
+        if elem_opt is .None { break }
+        let elem = elem_opt ?? cur
+        let simple: Option<str> = try { .Some(elem.as_str()?) } catch { std.json.Bad { .. } => .None }
+        if simple is .Some(s) {
+            out.push(ConfigModule { name: s.clone(), format: .None, key: .None })
+            continue
+        };
+        let ty_opt: Option<str> = try { elem.opt_str("type")? } catch { std.json.Bad { .. } => .None }
+        if ty_opt is .None { continue }
+        let ty = ty_opt ?? ""
+        let fmt_opt: Option<str> = try { elem.opt_str("format")? } catch { std.json.Bad { .. } => .None }
+        let key_opt: Option<str> = try { elem.opt_str("key")? } catch { std.json.Bad { .. } => .None }
+        out.push(ConfigModule { name: ty.clone(), format: fmt_opt, key: key_opt })
+    };
+    out
+}

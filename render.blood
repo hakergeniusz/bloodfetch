@@ -1,0 +1,60 @@
+namespace bloodfetch
+
+pub fn row_content(row: Row, opts: Options) -> str {
+    match row.kind {
+        .Title => row.value.clone(),
+        .Separator => row.value.clone(),
+        .Raw => row.value.clone(),
+        .Error => row.value.clone(),
+        .Value => {
+            let key = row.key ?? ""
+            if opts.color {
+                return "\x1b[1;36m${key}\x1b[0m${opts.key_value_separator}${row.value}"
+            };
+            "${key}${opts.key_value_separator}${row.value}"
+        },
+    }
+}
+
+pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    if logo is .None || !opts.logo {
+        if rows.len() == 0 { return "\n" }
+        for row in rows {
+            out.push_str(row_content(row, opts))
+            out.push_byte('\n')
+        };
+        return out.to_str() ?? ""
+    };
+    let lg = logo ?? Logo { lines: [] }
+    let width = logo_width(lg)
+    let margin = width + 4
+    let total = if rows.len() > lg.lines.len() { rows.len() } else { lg.lines.len() }
+    for i in 0..total {
+        if i < lg.lines.len() {
+            let line = lg.lines[i]
+            if opts.color {
+                out.push_str("\x1b[38;5;39m")
+            };
+            out.push_str(line)
+            if opts.color {
+                out.push_str("\x1b[0m")
+            };
+            if i < rows.len() {
+                let lw = display_width(line)
+                let pad = if width > lw { width - lw } else { 0 }
+                if pad > 0 { out.push_str(std.text.repeat(" ", pad)) }
+                out.push_str("    ")
+            }
+        } else {
+            if i < rows.len() {
+                out.push_str(std.text.repeat(" ", margin))
+            }
+        };
+        if i < rows.len() {
+            out.push_str(row_content(rows[i], opts))
+        };
+        out.push_byte('\n')
+    };
+    out.to_str() ?? ""
+}

@@ -1,0 +1,233 @@
+namespace bloodfetch
+pub struct Logo {
+    pub lines: Vec<str>
+}
+
+pub fn arch_logo() -> Logo {
+    let lines: Vec<str> = [
+        "                  -`",
+        "                 .o+`",
+        "                `ooo/",
+        "               `+oooo:",
+        "              `+oooooo:",
+        "              -+oooooo+:",
+        "            `/:-:++oooo+:",
+        "           `/++++/+++++++:",
+        "          `/++++++++++++++:",
+        "         `/+++ooooooooooooo/`",
+        "        ./ooosssso++osssssso+`",
+        "       .oossssso-````/ossssss+`",
+        "      -osssssso.      :ssssssso.",
+        "     :osssssss/        osssso+++.",
+        "    /ossssssss/        +ssssooo/-",
+        "  `/ossssso+/:-        -:/+osssso+-",
+        " `+sso+:-`                 `.-/+oso:",
+        "`++:.                           `-/+/",
+        ".`                                 `/",
+    ]
+    Logo { lines }
+}
+
+pub fn debian_logo() -> Logo {
+    let lines: Vec<str> = [
+        "        _,met$$$$$$$$$$gg.",
+        "     ,g$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$P.",
+        "   ,g$$$$P\"\"       \"\"\"Y$$$$.\".",
+        "  ,$$$$P'              `$$$$$$.",
+        "',$$$$P       ,ggs.     `$$$$b:",
+        "`d$$$$'     ,\"'   .    $$$$$$",
+        " $$$$P      d     ,    $$$$P",
+        " $$$$:      $$   -    ,d$$$$'",
+        " $$$$;      Y._   _,d'",
+        " Y$$$$.    `.`\"Y$$$$$$$$P\"'",
+        " `$$$$b      \"-.__",
+        "  `Y$$$$b",
+        "   `Y$$$$.",
+        "     `$$$$b.",
+        "       `Y$$$$b.",
+        "         `\"Y$$b._",
+        "             `\"\"\"\"",
+    ]
+    Logo { lines }
+}
+
+pub fn ubuntu_logo() -> Logo {
+    let lines: Vec<str> = [
+        "                             ....",
+        "              .',:clooo:  .:looooo:.",
+        "           .;looooooooc  .oooooooooo'",
+        "        .;looooool:,''.  :ooooooooooc",
+        "       ;looool;.         'oooooooooo,",
+        "      ;clool'             .cooooooc.  ,,",
+        "         ...                ......  .:oo,",
+        "  .;clol:,.                        .loooo'",
+        " :ooooooooo,                        'ooool",
+        "'ooooooooooo.                        loooo.",
+        "'ooooooooool                         coooo.",
+        " ,loooooooc.                        .loooo.",
+        "   .,;;;'.                          ;ooooc",
+        "       ...                         ,ooool.",
+        "    .cooooc.              ..',,'.  .cooo.",
+        "      ;ooooo:.           ;oooooooc.  :l.",
+        "       .coooooc,..      coooooooooo.",
+        "         .:ooooooolc:. .ooooooooooo'",
+        "           .':loooooo;  ,oooooooooc",
+        "               ..';::c'  .;loooo:'",
+    ]
+    Logo { lines }
+}
+
+pub fn fedora_logo() -> Logo {
+    let lines: Vec<str> = [
+        "             .',;::::;,'.",
+        "         .';:cccccccccccc:;,.",
+        "      .;cccccccccccccccccccccc;.",
+        "    .:cccccccccccccccccccccccccc:.",
+        "  .;ccccccccccccc;.:dddl:.;ccccccc;.",
+        " .:ccccccccccccc;OWMKOOXMWd;ccccccc:.",
+        ".:ccccccccccccc;KMMc;cc;xMMc;ccccccc:.",
+        ",cccccccccccccc;MMM.;cc;;WW:;cccccccc,",
+        ":cccccccccccccc;MMM.;cccccccccccccccc:",
+        ":ccccccc;oxOOOo;MMM000k.;cccccccccccc:",
+        "cccccc;0MMKxdd:;MMMkddc.;cccccccccccc;",
+        "ccccc;XMO';cccc;MMM.;cccccccccccccccc'",
+        "ccccc;MMo;ccccc;MMW.;ccccccccccccccc;",
+        "ccccc;0MNc.ccc.xMMd;ccccccccccccccc;",
+        "cccccc;dNMWXXXWM0:;cccccccccccccc:,",
+        "cccccccc;.:odl:.;cccccccccccccc:,.",
+        "ccccccccccccccccccccccccccccc:'.",
+        ":ccccccccccccccccccccccc:;,..",
+        " ':cccccccccccccccc::;,.",
+    ]
+    Logo { lines }
+}
+
+pub fn gentoo_logo() -> Logo {
+    let lines: Vec<str> = [
+        "         -/oyddmdhs+:.",
+        "     -odNMMMMMMMMNNmhy+-`",
+        "   -yNMMMMMMMMMMMNNNmmdhy+-",
+        " `omMMMMMMMMMMMMNmdmmmmddhhy/`",
+        " omMMMMMMMMMMMNhhyyyohmdddhhhdo`",
+        ".ydMMMMMMMMMMdhs++so/smdddhhhhdm+`",
+        " oyhdmNMMMMMMMNdyooydmddddhhhhyhNd.",
+        "  :oyhhdNNMMMMMMMNNNmmdddhhhhhyymMh",
+        "    .:+sydNMMMMMNNNmmmdddhhhhhhmMmy",
+        "       /mMMMMMMNNNmmmdddhhhhhmMNhs:",
+        "    `oNMMMMMMMNNNmmmddddhhdmMNhs+`",
+        "  `sNMMMMMMMMNNNmmmdddddmNMmhs/.",
+        " /NMMMMMMMMNNNNmmmdddmNMNdso:`",
+        "+MMMMMMMNNNNNmmmmdmNMNdso/-",
+        "yMMNNNNNNNmmmmmNNMmhs+/-`",
+        "/hMMNNNNNNNNMNdhs++/-`",
+        "`/ohdmmddhys+++/:.`",
+        "  `-//////:--.",
+    ]
+    Logo { lines }
+}
+
+pub fn nixos_logo() -> Logo {
+    let lines: Vec<str> = [
+        "          ▗▄▄▄       ▗▄▄▄▄    ▄▄▄▖",
+        "          ▜███▙       ▜███▙  ▟███▛",
+        "           ▜███▙       ▜███▙▟███▛",
+        "            ▜███▙       ▜██████▛",
+        "     ▟█████████████████▙ ▜████▛     ▟▙",
+        "    ▟███████████████████▙ ▜███▙    ▟██▙",
+        "           ▄▄▄▄▖           ▜███▙  ▟███▛",
+        "          ▟███▛             ▜██▛ ▟███▛",
+        "         ▟███▛               ▜▛ ▟███▛",
+        "▟███████████▛                  ▟██████████▙",
+        "▜██████████▛                  ▟███████████▛",
+        "      ▟███▛ ▟▙               ▟███▛",
+        "     ▟███▛ ▟██▙             ▟███▛",
+        "    ▟███▛  ▜███▙           ▝▀▀▀▀",
+        "    ▜██▛    ▜███▙ ▜██████████████████▛",
+        "     ▜▛     ▟████▙ ▜████████████████▛",
+        "           ▟██████▙         ▜███▙",
+        "          ▟███▛▜███▙         ▜███▙",
+        "         ▟███▛  ▜███▙         ▜███▙",
+        "         ▝▀▀▀    ▀▀▀▀▘         ▀▀▀▘",
+    ]
+    Logo { lines }
+}
+
+pub fn macos_logo() -> Logo {
+    let lines: Vec<str> = [
+        "                     ..'",
+        "                 ,xNMM.",
+        "               .OMMMMo",
+        "               lMM\"",
+        "     .;loddo:.  .olloddol;.",
+        "   cKMMMMMMMMMMNWMMMMMMMMMM0:",
+        " .KMMMMMMMMMMMMMMMMMMMMMMMWd.",
+        " XMMMMMMMMMMMMMMMMMMMMMMMX.",
+        ";MMMMMMMMMMMMMMMMMMMMMMMM:",
+        ":MMMMMMMMMMMMMMMMMMMMMMMM:",
+        ".MMMMMMMMMMMMMMMMMMMMMMMMX.",
+        " kMMMMMMMMMMMMMMMMMMMMMMMMWd.",
+        " 'XMMMMMMMMMMMMMMMMMMMMMMMMMMk",
+        "  'XMMMMMMMMMMMMMMMMMMMMMMMMK.",
+        "    kMMMMMMMMMMMMMMMMMMMMMMd",
+        "     ;KMMMMMMMWXXWMMMMMMMk.",
+        "       \"cooc*\"    \"*coo'\"",
+    ]
+    Logo { lines }
+}
+
+
+fn logo_from_ffi(name: str) -> Option<Logo> needs { Gio, std.mem.Arena } {
+    let text = logo_lookup(name)
+    if text.len() == 0 { return .None }
+    let lines: Vec<str> = Vec.new()
+    for line in text.split("\n") {
+        lines.push(line.clone())
+    };
+    .Some(Logo { lines })
+}
+
+pub fn logo_for(os_id: str, os_name: str) -> Logo needs { Gio, std.mem.Arena } {
+    if logo_from_ffi(os_id.trim()) is .Some(lg) { return lg };
+    if logo_from_ffi(os_name.trim()) is .Some(lg) { return lg };
+    let id = std.text.ascii_lower_str(os_id.trim())
+    let name = std.text.ascii_lower_str(os_name.trim())
+    if id == "arch" || id.starts_with("arch") || name.contains("arch") { return arch_logo() }
+    if id == "nixos" || id.starts_with("nixos") || name.contains("nixos") { return nixos_logo() }
+    if id == "ubuntu" || id.starts_with("ubuntu") || name.contains("ubuntu") { return ubuntu_logo() }
+    if id == "debian" || id.starts_with("debian") || name.contains("debian") { return debian_logo() }
+    if id == "fedora" || id.starts_with("fedora") || name.contains("fedora") { return fedora_logo() }
+    if id == "gentoo" || id.starts_with("gentoo") || name.contains("gentoo") { return gentoo_logo() }
+    if id == "macos" || id == "darwin" || id == "osx" || name.contains("macos") || name.contains("mac os") || name.contains("os x") { return macos_logo() }
+    arch_logo()
+}
+
+pub fn logo_by_name(name: str) -> Logo needs { Gio, std.mem.Arena } {
+    if logo_from_ffi(name.trim()) is .Some(lg) { return lg };
+    let lower = std.text.ascii_lower_str(name)
+    if lower == "arch" || lower == "archlinux" { return arch_logo() }
+    if lower == "nixos" { return nixos_logo() }
+    if lower == "ubuntu" { return ubuntu_logo() }
+    if lower == "debian" { return debian_logo() }
+    if lower == "fedora" { return fedora_logo() }
+    if lower == "gentoo" { return gentoo_logo() }
+    if lower == "macos" || lower == "darwin" { return macos_logo() }
+    arch_logo()
+}
+
+pub fn display_width(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (c & 0xc0) != 0x80 { n += 1 }
+    };
+    n
+}
+
+pub fn logo_width(logo: Logo) -> u64 {
+    let width: u64 = 0
+    for line in logo.lines {
+        let w = display_width(line)
+        if w > width { width = w }
+    };
+    width
+}

@@ -1,0 +1,182 @@
+namespace bloodfetch
+
+pub const GIO_BUF: u64 = 131072
+
+pub extern service Gio {
+    fn settings_get_string(schema: std.ffi.CStr, key: std.ffi.CStr, out: [u8]) -> i32 = "bf_settings_get_string"
+    fn settings_get_int(schema: std.ffi.CStr, key: std.ffi.CStr, mut out: i32) -> i32 = "bf_settings_get_int"
+    fn dbus_property_string(dest: std.ffi.CStr, path: std.ffi.CStr, iface: std.ffi.CStr, prop: std.ffi.CStr, out: [u8]) -> i32 = "bf_dbus_property_string"
+    fn gdbus_call_text(dest: std.ffi.CStr, path: std.ffi.CStr, iface: std.ffi.CStr, method: std.ffi.CStr, out: [u8]) -> i32 = "bf_gdbus_call_text"
+    fn format_local_time(epoch_secs: i64, full: i32, out: [u8]) -> i32 = "bf_format_local_time"
+    fn terminal_size() -> i64 = "bf_terminal_size"
+    fn realpath(path: std.ffi.CStr, out: [u8]) -> i32 = "bf_realpath"
+    fn logo_lookup(name: std.ffi.CStr, out: [u8]) -> i32 = "bf_logo_lookup"
+    fn drm_current(out: [u8]) -> i32 = "bf_drm_current"
+    fn dconf_lookup(key: std.ffi.CStr, out: [u8]) -> i32 = "bf_dconf_lookup"
+    fn mutter_mode(out: [u8]) -> i32 = "bf_mutter_mode"
+}
+
+priv fn cstr(s: str) -> std.ffi.CStr needs { std.mem.Arena } {
+    try { std.ffi.CStr.from_str(s)? } catch { std.Malformed { .. } => c"" }
+}
+
+fn gnome_default_string(schema: str, key: str) -> str {
+    if schema == "org.gnome.desktop.interface" {
+        if key == "gtk-theme" || key == "icon-theme" || key == "cursor-theme" { return "Adwaita" }
+        if key == "font-name" { return "Cantarell 11" }
+    };
+    if schema == "org.gnome.desktop.wm.preferences" && key == "theme" { return "Adwaita" }
+    ""
+}
+
+pub fn gsettings_string(schema: str, key: str) -> str needs { Gio, std.mem.Arena } {
+    let fast = dconf_lookup(key)
+    if fast.len() > 0 { return fast }
+    let fallback = gnome_default_string(schema, key)
+    if fallback.len() > 0 { return fallback }
+    ""
+}
+
+pub fn gsettings_int(schema: str, key: str, default: i32) -> i32 needs { Gio, std.mem.Arena } {
+    if schema == "org.gnome.desktop.interface" && key == "cursor-size" { return default }
+    default
+}
+
+pub fn dbus_property_string(dest: str, path: str, iface: str, prop: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 4096u64]
+    let ok = Gio.dbus_property_string(cstr(dest), cstr(path), cstr(iface), cstr(prop), buf)
+    if ok == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn gdbus_call_text(dest: str, path: str, iface: str, method: str) -> str needs { Gio, std.mem.Arena, std.sys.Host } {
+    let buf: [u8] = [0u8; 131072u64]
+    let ok = Gio.gdbus_call_text(cstr(dest), cstr(path), cstr(iface), cstr(method), buf)
+    if ok == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn format_local_time(epoch_secs: i64, full: bool, millis: u64) -> str needs { Gio } {
+    let buf: [u8] = [0u8; 128u64]
+    let ok = Gio.format_local_time(epoch_secs, if full { 1 } else { 0 }, buf)
+    if ok == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    let base: str = std.text.from_utf8_slice(buf[0..len]) ?? ""
+    if !full {
+        return base
+    };
+    // insert milliseconds before the timezone suffix
+    let ms: u64 = millis % 1000
+    let pos: u64 = if base.len() >= 5 { base.len() - 5 } else { base.len() }
+    let tail: str = if base.len() >= 5 { base[pos..base.len()] } else { "" }
+    let mstext: str = if ms < 10 { "00${ms}" } else if ms < 100 { "0${ms}" } else { "$ms" }
+    "${base[0..pos]}.${mstext}${tail}"
+}
+
+pub struct CpuIdent {
+    pub march: str
+    pub code_name: str
+    pub technology: str
+}
+
+pub extern service CpuFfi {
+    fn cpu_identify(brand: std.ffi.CStr, march: [u8], code: [u8], tech: [u8]) -> i32 = "bf_cpu_identify"
+    fn statx_btime_ms(path: std.ffi.CStr) -> i64 = "bf_statx_btime_ms"
+}
+
+pub fn cpu_identify(brand: str) -> CpuIdent needs { CpuFfi, std.mem.Arena } {
+    let marsh: [u8] = [0u8; 64u64]
+    let code: [u8] = [0u8; 256u64]
+    let tech: [u8] = [0u8; 128u64]
+    let cbrand = try { std.ffi.CStr.from_str(brand)? } catch { std.Malformed { .. } => return CpuIdent { march: "", code_name: "", technology: "" } }
+    let _ = CpuFfi.cpu_identify(cbrand, marsh, code, tech)
+    let ml: u64 = 0
+    while ml < marsh.len() && marsh[ml] != 0 { ml += 1 }
+    let cl: u64 = 0
+    while cl < code.len() && code[cl] != 0 { cl += 1 }
+    let tl: u64 = 0
+    while tl < tech.len() && tech[tl] != 0 { tl += 1 }
+    CpuIdent {
+        march: std.text.from_utf8_slice(marsh[0..ml]) ?? "",
+        code_name: std.text.from_utf8_slice(code[0..cl]) ?? "",
+        technology: std.text.from_utf8_slice(tech[0..tl]) ?? "",
+    }
+}
+
+pub fn statx_btime_ms(path: str) -> u64 needs { CpuFfi, std.mem.Arena } {
+    let cpath = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => return 0 }
+    let ms = CpuFfi.statx_btime_ms(cpath)
+    if ms <= 0 { return 0 }
+    ms.to_u64()
+}
+
+pub fn terminal_size() -> (u64, u64, u64, u64) needs { Gio } {
+    let v = Gio.terminal_size()
+    if v <= 0 { return (0, 0, 0, 0) }
+    let u = v.to_u64()
+    let cols = (u >> 48) & 0xffff
+    let rows = (u >> 32) & 0xffff
+    let xpix = (u >> 16) & 0xffff
+    let ypix = u & 0xffff
+    (cols, rows, xpix, ypix)
+}
+
+pub fn realpath(path: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 4096u64]
+    let cpath = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => return "" }
+    if Gio.realpath(cpath, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn logo_lookup(name: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 65536u64]
+    let cname = try { std.ffi.CStr.from_str(name)? } catch { std.Malformed { .. } => return "" }
+    if Gio.logo_lookup(cname, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn drm_current() -> (u64, u64, u64) needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 128u64]
+    if Gio.drm_current(buf) == 0 { return (0, 0, 0) }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    let text = std.text.from_utf8_slice(buf[0..len]) ?? ""
+    let parts = whitespace_tokens(text)
+    if parts.len() < 3 { return (0, 0, 0) }
+    let w = try { std.num.parse_u64(parts[0])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    let h = try { std.num.parse_u64(parts[1])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    let mhz = try { std.num.parse_u64(parts[2])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    (w, h, mhz)
+}
+
+pub fn dconf_lookup(key: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 4096u64]
+    let ckey = try { std.ffi.CStr.from_str(key)? } catch { std.Malformed { .. } => return "" }
+    if Gio.dconf_lookup(ckey, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn mutter_mode() -> (u64, u64, u64) needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 128u64]
+    if Gio.mutter_mode(buf) == 0 { return (0, 0, 0) }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    let text = std.text.from_utf8_slice(buf[0..len]) ?? ""
+    let parts = whitespace_tokens(text)
+    if parts.len() < 3 { return (0, 0, 0) }
+    let w = try { std.num.parse_u64(parts[0])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    let h = try { std.num.parse_u64(parts[1])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    let mhz = try { std.num.parse_u64(parts[2])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    (w, h, mhz)
+}

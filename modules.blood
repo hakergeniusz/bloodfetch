@@ -1,0 +1,1245 @@
+namespace bloodfetch
+
+const COLORS_LINE1: str = "\x1b[40m   \x1b[41m   \x1b[42m   \x1b[43m   \x1b[44m   \x1b[45m   \x1b[46m   \x1b[47m   \x1b[m"
+const COLORS_LINE2: str = "\x1b[5m\x1b[100m   \x1b[101m   \x1b[102m   \x1b[103m   \x1b[104m   \x1b[105m   \x1b[106m   \x1b[107m   \x1b[m"
+
+fn join_parts(parts: Vec<str>, sep: str) -> str {
+    std.text.join(parts, sep)
+}
+
+fn normalize_float_text(value: str) -> str {
+    let t = value.trim().clone()
+    if !t.contains(".") { return t }
+    let end = t.len()
+    while end > 1 && t.byte(end - 1) == '0' && t.byte(end - 2) != '.' {
+        end -= 1
+    };
+    t[0..end].clone()
+}
+
+fn json_outcome_unsupported() -> JsonOutcome {
+    JsonOutcome.Unsupported
+}
+
+fn module_display_key(name: str) -> str {
+    let lower = std.text.ascii_lower_str(name)
+    if lower == "os" { return "OS" }
+    if lower == "host" { return "Host" }
+    if lower == "kernel" { return "Kernel" }
+    if lower == "uptime" { return "Uptime" }
+    if lower == "packages" { return "Packages" }
+    if lower == "shell" { return "Shell" }
+    if lower == "display" { return "Display" }
+    if lower == "de" { return "Desktop Environment" }
+    if lower == "wm" { return "Window Manager" }
+    if lower == "wmtheme" { return "WM Theme" }
+    if lower == "theme" { return "Theme" }
+    if lower == "icons" { return "Icons" }
+    if lower == "font" { return "Font" }
+    if lower == "cursor" { return "Cursor" }
+    if lower == "terminal" { return "Terminal" }
+    if lower == "terminalfont" { return "Terminal Font" }
+    if lower == "cpu" { return "CPU" }
+    if lower == "gpu" { return "GPU" }
+    if lower == "memory" { return "Memory" }
+    if lower == "swap" { return "Swap" }
+    if lower == "disk" { return "Disk" }
+    if lower == "localip" { return "Local IP" }
+    if lower == "battery" { return "Battery" }
+    if lower == "poweradapter" { return "Power Adapter" }
+    if lower == "locale" { return "Locale" }
+    if lower == "loadavg" { return "Load Average" }
+    if lower == "processes" { return "Processes" }
+    if lower == "users" { return "Users" }
+    if lower == "datetime" { return "Date & Time" }
+    if lower == "version" { return "Version" }
+    name.clone()
+}
+
+fn module_key(name: str, opts: Options) -> str {
+    let lower = std.text.ascii_lower_str(name)
+    for pair in opts.key_overrides {
+        if pair.0 == lower { return pair.1.clone() }
+    };
+    module_display_key(name)
+}
+
+fn format_override(module: str, opts: Options) -> Option<str> {
+    let lower = std.text.ascii_lower_str(module)
+    for pair in opts.format_overrides {
+        if pair.0 == lower { return .Some(pair.1.clone()) }
+    };
+    .None
+}
+
+fn format_template(template: str, args: Vec<(str, str)>) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < template.len() {
+        let c = template.byte(i)
+        if c == '{' && i + 1 < template.len() && template.byte(i + 1) == '{' {
+            out.push_byte('{')
+            i += 2
+            continue
+        };
+        if c == '}' && i + 1 < template.len() && template.byte(i + 1) == '}' {
+            out.push_byte('}')
+            i += 2
+            continue
+        };
+        if c == '{' {
+            let close = try { template[i + 1..template.len()].find("}")? } catch { std.NotFound { .. } => template.len() }
+            if close == template.len() {
+                out.push_byte(c)
+                i += 1
+                continue
+            };
+            let end = i + 1 + close
+            let key = template[i + 1..end]
+            let found: bool = false
+            for pair in args {
+                if pair.0 == key {
+                    out.push_str(pair.1)
+                    found = true
+                }
+            };
+            if !found { out.push_str(template[i..end + 1]) }
+            i = end + 1
+            continue
+        };
+        out.push_byte(c)
+        i += 1
+    };
+    out.to_str() ?? ""
+}
+
+fn formatted_or(default_value: str, module: str, opts: Options, args: Vec<(str, str)>) -> str {
+    if format_override(module, opts) is .Some(template) {
+        return format_template(template, args)
+    };
+    default_value.clone()
+}
+
+fn title_text(t: TitleData) -> str {
+    "${t.user_name}@${t.host_name}"
+}
+
+fn separator_text(t: TitleData) -> str {
+    let title = title_text(t)
+    std.text.repeat("-", title.len())
+}
+
+fn packages_text(p: PackageData) -> str {
+    let parts: Vec<str> = Vec.new()
+    if p.appimage > 0 { parts.push("${p.appimage} (appimage)") }
+    if p.apk > 0 { parts.push("${p.apk} (apk)") }
+    if p.dpkg > 0 { parts.push("${p.dpkg} (dpkg)") }
+    if p.emerge > 0 { parts.push("${p.emerge} (portage)") }
+    if p.flatpak_user > 0 {
+        if p.flatpak_system > 0 { parts.push("${p.flatpak_system} (flatpak-system)") }
+        if p.flatpak_user > 0 { parts.push("${p.flatpak_user} (flatpak-user)") }
+    } else if p.flatpak_system > 0 {
+        parts.push("${p.flatpak_system} (flatpak)")
+    };
+    if p.nix_system > 0 { parts.push("${p.nix_system} (nix-system)") }
+    if p.nix_user > 0 { parts.push("${p.nix_user} (nix-user)") }
+    if p.nix_default > 0 { parts.push("${p.nix_default} (nix-default)") }
+    if p.pacman > 0 { parts.push("${p.pacman} (pacman)") }
+    if p.rpm > 0 { parts.push("${p.rpm} (rpm)") }
+    if p.rum > 0 { parts.push("${p.rum} (rum)") }
+    if p.snap > 0 { parts.push("${p.snap} (snap)") }
+    if p.tce > 0 { parts.push("${p.tce} (tce)") }
+    join_parts(parts, ", ")
+}
+
+fn process_text(p: ProcessData) -> str {
+    if p.pretty_name.len() == 0 { return "" }
+    if p.version.len() > 0 { return "${p.pretty_name} ${p.version}" }
+    p.pretty_name.clone()
+}
+
+fn memory_text(m: MemoryData) -> str {
+    if m.total == 0 { return "Disabled" }
+    format_memory(m.used, m.total)
+}
+
+fn swap_total(swaps: Vec<SwapItem>) -> (u64, u64) {
+    let used: u64 = 0
+    let total: u64 = 0
+    for s in swaps {
+        used += s.used
+        total += s.total
+    };
+    (used, total)
+}
+
+fn swap_text(swaps: Vec<SwapItem>) -> str {
+    let (used, total) = swap_total(swaps)
+    if total == 0 {
+        if swaps.len() > 0 { return "Unused" }
+        return "Disabled"
+    };
+    format_memory(used, total)
+}
+
+fn disk_used(d: DiskData) -> u64 {
+    if d.bytes_total >= d.bytes_free { d.bytes_total - d.bytes_free } else { 0 }
+}
+
+fn disk_text_value(d: DiskData) -> str {
+    let used = disk_used(d)
+    let base = "${format_size(used)} / ${format_size(d.bytes_total)} (${format_percent(used, d.bytes_total)})"
+    if d.filesystem.len() > 0 { return "${base} - ${d.filesystem}" };
+    base
+}
+
+fn disk_show_default(d: DiskData) -> bool {
+    (d.volume_type & 44u64) == 0
+}
+
+fn localip_text_value(ip: LocalIpData) -> str {
+    let out = ip.ipv4.clone()
+    if ip.ipv6.len() > 0 {
+        if out.len() > 0 { out = "${out} ${ip.ipv6}" } else { out = ip.ipv6.clone() }
+    };
+    if ip.mac.len() > 0 {
+        if out.len() > 0 { out = "${out} (${ip.mac})" } else { out = ip.mac.clone() }
+    };
+    out.clone()
+}
+
+fn cpu_cores_text(cpu: CpuData) -> str {
+    let pairs: Vec<(u64, u64)> = Vec.new()
+    for i in 0..cpu.core_type_counts.len() {
+        if cpu.core_type_counts[i] > 0 && i < cpu.core_type_freqs.len() {
+            pairs.push((cpu.core_type_counts[i], cpu.core_type_freqs[i]))
+        }
+    };
+    // sort by descending frequency (insertion sort)
+    let idx: u64 = 1
+    while idx < pairs.len() {
+        let cur = pairs[idx]
+        let j = idx
+        while j > 0 && pairs[j - 1].1 < cur.1 {
+            pairs[j] = pairs[j - 1]
+            j -= 1
+        };
+        pairs[j] = cur
+        idx += 1
+    };
+    let parts: Vec<str> = Vec.new()
+    for p in pairs {
+        parts.push("${p.0}")
+    };
+    join_parts(parts, "+")
+}
+
+fn cpu_text(cpu: CpuData) -> str {
+    if cpu.name.len() == 0 && cpu.vendor.len() == 0 && cpu.cores_online <= 1 { return "" }
+    let value = if cpu.name.len() > 0 { cpu.name.clone() } else if cpu.vendor.len() > 0 { "${cpu.vendor} CPU" } else { "Unknown" }
+    let cores = cpu_cores_text(cpu)
+    if cores.len() > 0 {
+        value = "${value} (${cores})"
+    } else if cpu.cores_online > 1 {
+        value = "${value} (${cpu.cores_online})"
+    };
+    let freq = if cpu.freq_max > 0 { cpu.freq_max } else { cpu.freq_base }
+    if freq > 0 {
+        value = "${value} @ ${format_freq(freq)}"
+    };
+    value
+}
+
+fn gpu_text_value(g: GpuData) -> str {
+    let base = if g.name.len() > 0 {
+        if g.name.starts_with(g.vendor) { g.name.clone() } else if g.vendor.len() > 0 { "${g.vendor} ${g.name}" } else { g.name.clone() }
+    } else if g.vendor.len() > 0 { g.vendor.clone() } else { "Unknown GPU" }
+    if g.gpu_type.len() > 0 && g.gpu_type != "Unknown" {
+        base = "${base} [${g.gpu_type}]"
+    };
+    base
+}
+
+fn display_key(d: DisplayData) -> str {
+    if d.name.len() > 0 { return "Display (${d.name})" };
+    "Display"
+}
+
+pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
+    let lower = std.text.ascii_lower_str(name)
+    if lower == "title" {
+        let t = detect_title()
+        return [Row.title(title_text(t))]
+    };
+    if lower == "separator" {
+        return [Row.separator(separator_text(detect_title()))]
+    };
+    if lower == "break" {
+        return [Row.raw("")]
+    };
+    if lower == "colors" {
+        return [Row.raw(COLORS_LINE1), Row.raw(COLORS_LINE2)]
+    };
+    if lower == "os" {
+        let os = detect_os()
+        let k = detect_kernel()
+        let val = format_os_value(os.clone(), k.arch.clone())
+        let args: Vec<(str, str)> = [("sysname", k.sysname.clone()), ("name", os.name.clone()), ("pretty-name", os.pretty_name.clone()), ("id", os.id.clone()), ("id-like", os.id_like.clone()), ("variant", os.variant.clone()), ("variant-id", os.variant_id.clone()), ("version", os.version.clone()), ("version-id", os.version_id.clone()), ("codename", os.codename.clone()), ("build-id", os.build_id.clone()), ("arch", k.arch.clone()), ("kernel-release", k.release.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(val, "os", opts, args))]
+    };
+    if lower == "host" {
+        let h = detect_host()
+        if h.name.len() == 0 && h.family.len() == 0 { return [] }
+        let val = format_host_value(h.clone())
+        let args: Vec<(str, str)> = [("family", h.family.clone()), ("name", h.name.clone()), ("version", h.version.clone()), ("sku", h.sku.clone()), ("vendor", h.vendor.clone()), ("serial", h.serial.clone()), ("uuid", h.uuid.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(val, "host", opts, args))]
+    };
+    if lower == "kernel" {
+        let k = detect_kernel()
+        if k.release.len() == 0 { return [] }
+        let val = "${k.sysname} ${k.release}"
+        let args: Vec<(str, str)> = [("sysname", k.sysname.clone()), ("release", k.release.clone()), ("version", k.version.clone()), ("arch", k.arch.clone()), ("page-size", format_size(k.page_size))]
+        return [Row.value(module_key(name, opts), formatted_or(val, "kernel", opts, args))]
+    };
+    if lower == "uptime" {
+        let ms = detect_uptime_ms()
+        let secs = ms / 1000
+        let val = format_duration_ms(ms)
+        let args: Vec<(str, str)> = [("days", "${secs / 86400}"), ("hours", "${(secs % 86400) / 3600}"), ("minutes", "${(secs % 3600) / 60}"), ("seconds", "${secs % 60}"), ("milliseconds", "${ms % 1000}"), ("formatted", val.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(val, "uptime", opts, args))]
+    };
+    if lower == "packages" {
+        let p = detect_packages()
+        let text = packages_text(p.clone())
+        if text.len() == 0 { return [] }
+        let total = packages_total(p.clone())
+        let args: Vec<(str, str)> = [("dpkg", "${p.dpkg}"), ("pacman", "${p.pacman}"), ("pacman-branch", p.pacman_branch.clone()), ("flatpak-system", "${p.flatpak_system}"), ("flatpak-user", "${p.flatpak_user}"), ("appimage", "${p.appimage}"), ("apk", "${p.apk}"), ("emerge", "${p.emerge}"), ("snap", "${p.snap}"), ("all", "${total}")]
+        return [Row.value(module_key(name, opts), formatted_or(text, "packages", opts, args))]
+    };
+    if lower == "shell" {
+        let p = detect_shell()
+        let text = process_text(p.clone())
+        if text.len() == 0 { return [] }
+        let args: Vec<(str, str)> = [("process-name", p.process_name.clone()), ("exe", p.exe.clone()), ("exe-name", p.exe_name.clone()), ("version", p.version.clone()), ("pid", "${p.pid}"), ("pretty-name", p.pretty_name.clone()), ("exe-path", p.exe_path.clone()), ("tty", "${p.tty}")]
+        return [Row.value(module_key(name, opts), formatted_or(text, "shell", opts, args))]
+    };
+    if lower == "terminal" {
+        let shell = detect_shell()
+        let p = detect_terminal(shell)
+        let text = process_text(p.clone())
+        if text.len() == 0 { return [] }
+        let args: Vec<(str, str)> = [("process-name", p.process_name.clone()), ("exe", p.exe.clone()), ("exe-name", p.exe_name.clone()), ("version", p.version.clone()), ("pid", "${p.pid}"), ("pretty-name", p.pretty_name.clone()), ("exe-path", p.exe_path.clone()), ("tty", "")]
+        return [Row.value(module_key(name, opts), formatted_or(text, "terminal", opts, args))]
+    };
+    if lower == "display" {
+        let rows: Vec<Row> = Vec.new()
+        for d in cache.displays {
+            let val = display_text_value(d.clone())
+            let key = display_key(d.clone())
+            if module_key(name, opts) != module_display_key(name) {
+                key = if d.name.len() > 0 { "${module_key(name, opts)} (${d.name})" } else { module_key(name, opts) }
+            };
+            let inch = std.f64.hypot(d.physical_width.to_f64(), d.physical_height.to_f64()) / 25.4
+            let inch_i = (inch + 0.5).to_u64()
+            let ppi = if inch > 0.0 { std.f64.hypot(d.width.to_f64(), d.height.to_f64()) / inch } else { 0.0 }
+            let ppi_i = (ppi + 0.5).to_u64()
+            let rr = if d.refresh > 0.0 { "${(d.refresh + 0.5).to_u64()}" } else { "" }
+            let prr = if d.preferred_refresh > 0.0 { "${(d.preferred_refresh + 0.5).to_u64()}" } else { "" }
+            let scaled_w = (d.width * 96 + d.dpi / 2) / d.dpi
+            let scaled_h = (d.height * 96 + d.dpi / 2) / d.dpi
+            let hdr_enabled = d.hdr_status == "Enabled"
+            let hdr_compat = d.hdr_status == "Supported" || d.hdr_status == "Enabled"
+            let scale = (d.dpi.to_f64() / 96.0)
+            let scaled100 = (scale * 100.0 + 0.5).to_u64()
+            let sf_frac = scaled100 % 100
+            let sf_frac_text = if sf_frac < 10 { "0${sf_frac}" } else { "${sf_frac}" }
+            let scale_text = "${scaled100 / 100}.${sf_frac_text}"
+            let args: Vec<(str, str)> = [("width", "${d.width}"), ("height", "${d.height}"), ("refresh-rate", rr), ("scaled-width", "${scaled_w}"), ("scaled-height", "${scaled_h}"), ("name", d.name.clone()), ("type", d.display_type.clone()), ("rotation", "${d.rotation}"), ("is-primary", if d.primary { "true" } else { "false" }), ("physical-width", "${d.physical_width}"), ("physical-height", "${d.physical_height}"), ("inch", "${inch_i}"), ("ppi", "${ppi_i}"), ("bit-depth", "${d.bit_depth}"), ("hdr-enabled", if hdr_enabled { "true" } else { "false" }), ("manufacture-year", "${d.manufacture_year}"), ("manufacture-week", "${d.manufacture_week}"), ("serial", d.serial.clone()), ("platform-api", d.platform_api.clone()), ("hdr-compatible", if hdr_compat { "true" } else { "false" }), ("scale-factor", scale_text), ("preferred-width", "${d.preferred_width}"), ("preferred-height", "${d.preferred_height}"), ("preferred-refresh-rate", prr), ("dpi", "${d.dpi}")]
+            rows.push(Row.value(key, formatted_or(val, "display", opts, args)))
+        };
+        return rows
+    };
+    if lower == "de" {
+        let de = cache.de
+        if de.pretty_name.len() == 0 { return [] }
+        let text = if de.version.len() > 0 { "${de.pretty_name} ${de.version}" } else { de.pretty_name.clone() }
+        let args: Vec<(str, str)> = [("process-name", de.process_name.clone()), ("pretty-name", de.pretty_name.clone()), ("version", de.version.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(text, "de", opts, args))]
+    };
+    if lower == "wm" {
+        let wm = cache.wm
+        if wm.pretty_name.len() == 0 { return [] }
+        let text = wm.pretty_name.clone()
+        if wm.version.len() > 0 { text = "${text} ${wm.version}" }
+        if wm.protocol_name.len() > 0 { text = "${text} (${wm.protocol_name})" }
+        let args: Vec<(str, str)> = [("process-name", wm.process_name.clone()), ("pretty-name", wm.pretty_name.clone()), ("protocol-name", wm.protocol_name.clone()), ("plugin-name", ""), ("version", wm.version.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(text, "wm", opts, args))]
+    };
+    if lower == "wmtheme" {
+        if cache.wm_theme.len() == 0 { return [] }
+        let args: Vec<(str, str)> = [("result", cache.wm_theme.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(cache.wm_theme.clone(), "wmtheme", opts, args))]
+    };
+    if lower == "theme" {
+        let a = cache.theme1.clone()
+        let b = cache.theme2.clone()
+        let text = a.clone()
+        if b.len() > 0 {
+            if text.len() > 0 { text = "${text}, ${b}" } else { text = b.clone() }
+        };
+        if text.len() == 0 { return [] }
+        let args: Vec<(str, str)> = [("theme1", a.clone()), ("theme2", b.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(text, "theme", opts, args))]
+    };
+    if lower == "icons" {
+        let a = cache.icons1.clone()
+        let b = cache.icons2.clone()
+        let text = a.clone()
+        if b.len() > 0 {
+            if text.len() > 0 { text = "${text}, ${b}" } else { text = b.clone() }
+        };
+        if text.len() == 0 { return [] }
+        let args: Vec<(str, str)> = [("icons1", a.clone()), ("icons2", b.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(text, "icons", opts, args))]
+    };
+    if lower == "font" {
+        if cache.font_display.len() == 0 { return [] }
+        let args: Vec<(str, str)> = [("font1", cache.fonts[0].clone()), ("font2", cache.fonts[1].clone()), ("font3", cache.fonts[2].clone()), ("font4", cache.fonts[3].clone()), ("combined", cache.font_display.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(cache.font_display.clone(), "font", opts, args))]
+    };
+    if lower == "cursor" {
+        let theme = cache.cursor_theme.clone()
+        let size = cache.cursor_size.clone()
+        if theme.len() == 0 { return [] }
+        let text = if size.len() > 0 && size != "0" { "${theme} (${size}px)" } else { theme.clone() }
+        let args: Vec<(str, str)> = [("theme", theme.clone()), ("size", size.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(text, "cursor", opts, args))]
+    };
+    if lower == "terminalfont" {
+        // Unsupported terminal; hidden row by default.
+        return []
+    };
+    if lower == "cpu" {
+        let cpu = detect_cpu()
+        let text = cpu_text(cpu.clone())
+        if text.len() == 0 { return [] }
+        let cores = cpu_cores_text(cpu.clone())
+        let temp_text = match cpu.temperature { .Some(t) => "${t}", .None => "" }
+        let freq_base = format_freq(cpu.freq_base)
+        let freq_max = format_freq(cpu.freq_max)
+        let args: Vec<(str, str)> = [("name", cpu.name.clone()), ("vendor", cpu.vendor.clone()), ("cores-physical", "${cpu.cores_physical}"), ("cores-logical", "${cpu.cores_logical}"), ("cores-online", "${cpu.cores_online}"), ("freq-base", freq_base), ("freq-max", freq_max), ("temperature", temp_text), ("core-types", cores), ("packages", "${cpu.packages}"), ("numa-nodes", "${cpu.numa_nodes}"), ("code-name", cpu.code_name ?? ""), ("technology", cpu.technology ?? ""), ("march", cpu.march ?? "")]
+        return [Row.value(module_key(name, opts), formatted_or(text, "cpu", opts, args))]
+    };
+    if lower == "gpu" {
+        let gpus = detect_gpus()
+        let rows: Vec<Row> = Vec.new()
+        for g in gpus {
+            let text = gpu_text_value(g.clone())
+            let count_text = match g.core_count { .Some(c) => "${c}", .None => "-1" }
+            let temp_text = match g.temperature { .Some(t) => "${t}", .None => "" }
+            let dtotal = match g.dedicated_total { .Some(v) => format_size(v), .None => "" }
+            let dused = match g.dedicated_used { .Some(v) => format_size(v), .None => "" }
+            let stotal = match g.shared_total { .Some(v) => format_size(v), .None => "" }
+            let sused = match g.shared_used { .Some(v) => format_size(v), .None => "" }
+            let idx_text = match g.index { .Some(v) => "${v}", .None => "0" }
+            let pcie_max = if g.pcie_max_gen > 0 { "${g.pcie_max_gen} x${g.pcie_max_lanes}" } else { "" }
+            let pcie_cur = if g.pcie_cur_gen > 0 { "${g.pcie_cur_gen} x${g.pcie_cur_lanes}" } else { "" }
+            let args: Vec<(str, str)> = [("vendor", g.vendor.clone()), ("name", g.name.clone()), ("driver", g.driver.clone()), ("temperature", temp_text), ("core-count", count_text), ("type", g.gpu_type.clone()), ("dedicated-total", dtotal), ("dedicated-used", dused), ("shared-total", stotal), ("shared-used", sused), ("platform-api", g.platform_api.clone()), ("frequency", format_freq(g.frequency)), ("index", idx_text), ("dedicated-percentage-num", ""), ("dedicated-percentage-bar", ""), ("shared-percentage-num", ""), ("shared-percentage-bar", ""), ("core-usage-num", ""), ("core-usage-bar", ""), ("memory-type", g.memory_type.clone()), ("pcie-max-speed", pcie_max), ("pcie-curr-speed", pcie_cur)]
+            rows.push(Row.value(module_key(name, opts), formatted_or(text, "gpu", opts, args)))
+        };
+        return rows
+    };
+    if lower == "memory" {
+        let m = detect_memory()
+        if m.total == 0 { return [] }
+        let text = memory_text(m)
+        let args: Vec<(str, str)> = [("used", format_size(m.used)), ("total", format_size(m.total)), ("percentage", format_percent(m.used, m.total))]
+        return [Row.value(module_key(name, opts), formatted_or(text, "memory", opts, args))]
+    };
+    if lower == "swap" {
+        let swaps = detect_swap()
+        if swaps.len() == 0 { return [] }
+        let text = swap_text(swaps.clone())
+        let (used, total) = swap_total(swaps)
+        let args: Vec<(str, str)> = [("used", format_size(used)), ("total", format_size(total)), ("percentage", format_percent(used, total))]
+        return [Row.value(module_key(name, opts), formatted_or(text, "swap", opts, args))]
+    };
+    if lower == "disk" {
+        let disks = detect_disks()
+        let rows: Vec<Row> = Vec.new()
+        for d in disks {
+            if disk_show_default(d) {
+                rows.push(Row.value("Disk (${d.mountpoint})", disk_text_value(d)))
+            }
+        };
+        return rows
+    };
+    if lower == "localip" {
+        let ips = detect_localips()
+        let rows: Vec<Row> = Vec.new()
+        for ip in ips {
+            let text = localip_text_value(ip.clone())
+            if text.len() == 0 { continue }
+            let args: Vec<(str, str)> = [("ipv4", ip.ipv4.clone()), ("ipv6", ip.ipv6.clone()), ("mac", ip.mac.clone()), ("ifname", ip.name.clone()), ("is-default-route", ip.default_route.clone()), ("mtu", "${ip.mtu}"), ("speed", if ip.speed > 0 { "${ip.speed} Mbps" } else { "" }), ("flags", "")]
+            let key = "Local IP (${ip.name})".clone()
+            if module_key(name, opts) != module_display_key(name) {
+                key = "${module_key(name, opts)} (${ip.name})"
+            };
+            rows.push(Row.value(key, formatted_or(text, "localip", opts, args)))
+        };
+        return rows
+    };
+    if lower == "battery" {
+        let bats = detect_batteries()
+        let rows: Vec<Row> = Vec.new()
+        for b in bats {
+            rows.push(Row.value(module_key(name, opts), "${b.capacity.to_u64()}% ${b.status}"))
+        };
+        return rows
+    };
+    if lower == "poweradapter" {
+        let adapters = detect_adapters()
+        let rows: Vec<Row> = Vec.new()
+        for a in adapters {
+            rows.push(Row.value(module_key(name, opts), "${a.watts}W"))
+        };
+        return rows
+    };
+    if lower == "locale" {
+        let locale = detect_locale()
+        let args: Vec<(str, str)> = [("result", locale.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(locale, "locale", opts, args))]
+    };
+    if lower == "loadavg" {
+        let tokens = whitespace_tokens(read_optional("/proc/loadavg"))
+        if tokens.len() < 3 { return [] }
+        let text = "${tokens[0]}, ${tokens[1]}, ${tokens[2]}"
+        let args: Vec<(str, str)> = [("1", tokens[0].clone()), ("2", tokens[1].clone()), ("3", tokens[2].clone())]
+        return [Row.value(module_key(name, opts), formatted_or(text, "loadavg", opts, args))]
+    };
+    if lower == "users" {
+        let users = detect_users()
+        let rows: Vec<Row> = Vec.new()
+        for i in 0..users.len() {
+            let u = users[i]
+            let key = if users.len() == 1 { "Users".clone() } else { "Users ${i + 1}" }
+            let value = u.name.clone()
+            if u.host.len() > 0 { value = "${value}@${u.host}" }
+            if u.login_ms > 0 {
+                let sec = (u.login_ms / 1000).to_i64()
+                let tstr = format_local_time(sec, false, u.login_ms)
+                value = "${value} - login time ${tstr}"
+            };
+            rows.push(Row.value(key, value))
+        };
+        return rows
+    };
+    if lower == "processes" {
+        let (procs, threads) = detect_processes()
+        if procs == 0 { return [] }
+        let text = "${procs} (${threads} threads)"
+        let args: Vec<(str, str)> = [("result", "${procs}"), ("threads", "${threads}")]
+        return [Row.value(module_key(name, opts), formatted_or(text, "processes", opts, args))]
+    };
+    if lower == "bios" {
+        let b = detect_bios()
+        if b.version.len() == 0 { return [] }
+        let kind = if b.firmware_type == "BIOS" { "Legacy" } else { b.firmware_type.clone() }
+        let rel = if b.release.len() > 0 { b.release } else { b.date }
+        let val = if rel.len() > 0 { "${b.version} (${rel})" } else { b.version.clone() }
+        let args: Vec<(str, str)> = [("date", b.date.clone()), ("release", b.release.clone()), ("vendor", b.vendor.clone()), ("version", b.version.clone()), ("type", kind.clone())]
+        return [Row.value("BIOS (${kind})", formatted_or(val, "bios", opts, args))]
+    };
+    if lower == "board" {
+        let b = detect_board()
+        if b.name.len() == 0 { return [] }
+        let val = if b.version.len() > 0 && std.text.ascii_lower_str(b.version) != "none" { "${b.name} (${b.version})" } else { b.name.clone() }
+        let args: Vec<(str, str)> = [("name", b.name.clone()), ("vendor", b.vendor.clone()), ("version", b.version.clone()), ("serial", b.serial.clone())]
+        return [Row.value("Board", formatted_or(val, "board", opts, args))]
+    };
+    if lower == "chassis" {
+        let opt = detect_chassis()
+        if opt is .None { return [] }
+        let c = opt ?? ChassisData { chassis_type: "", vendor: "", version: "", serial: "" }
+        if c.chassis_type.len() == 0 { return [] }
+        let val = if c.version.len() > 0 { "${c.chassis_type} (${c.version})" } else { c.chassis_type.clone() }
+        let args: Vec<(str, str)> = [("type", c.chassis_type.clone()), ("vendor", c.vendor.clone()), ("version", c.version.clone()), ("serial", c.serial.clone())]
+        return [Row.value("Chassis", formatted_or(val, "chassis", opts, args))]
+    };
+    if lower == "bootmgr" {
+        let opt = detect_bootmgr()
+        if opt is .None { return [] }
+        let b = opt ?? BootData { name: "", firmware: "", order: 0, secure_boot: false }
+        let fw = ""
+        let parts = b.firmware.split("\\")
+        if parts.len() > 0 { fw = parts[parts.len() - 1].clone() }
+        let val = if fw.len() > 0 { "${b.name} - ${fw}" } else { b.name.clone() }
+        let args: Vec<(str, str)> = [("name", b.name.clone()), ("firmware-path", b.firmware.clone()), ("firmware-name", fw.clone()), ("secure-boot", if b.secure_boot { "true" } else { "false" }), ("order", "${b.order}")]
+        return [Row.value("Boot Manager", formatted_or(val, "bootmgr", opts, args))]
+    };
+    if lower == "initsystem" {
+        let opt = detect_init()
+        if opt is .None { return [] }
+        let i = opt ?? InitData { name: "", exe: "", version: "", pid: 1 }
+        if i.name.len() == 0 { return [] }
+        let val = if i.version.len() > 0 { "${i.name} ${i.version}" } else { i.name.clone() }
+        let args: Vec<(str, str)> = [("name", i.name.clone()), ("exe", i.exe.clone()), ("version", i.version.clone()), ("pid", "${i.pid}")]
+        return [Row.value("Init System", formatted_or(val, "initsystem", opts, args))]
+    };
+    if lower == "datetime" {
+        let now_ns = std.time.wall_ns()
+        let now_ms = if now_ns > 0 { (now_ns / 1000000).to_u64() } else { 0 }
+        let tstr = format_local_time((now_ms / 1000).to_i64(), false, now_ms)
+        let args: Vec<(str, str)> = [("result", tstr.clone())]
+        return [Row.value("Date & Time", formatted_or(tstr, "datetime", opts, args))]
+    };
+    if lower == "dns" {
+        let servers = detect_dns()
+        if servers.len() == 0 { return [] }
+        let text = std.text.join(servers.clone(), " ")
+        let args: Vec<(str, str)> = [("result", text.clone())]
+        return [Row.value("DNS", formatted_or(text, "dns", opts, args))]
+    };
+    if lower == "cpucache" {
+        let caches = detect_caches()
+        let rows: Vec<Row> = Vec.new()
+        for level in 1..=4u64 {
+            let parts: Vec<str> = Vec.new()
+            for c in caches {
+                if c.level != level { continue }
+                let size_text = format_size(c.size)
+                let letter = if c.kind == "instruction" { "I" } else if c.kind == "data" { "D" } else if c.kind == "unified" { "U" } else { "T" }
+                if c.num > 1 {
+                    parts.push("${c.num}x${size_text} (${letter})")
+                } else {
+                    parts.push("${size_text} (${letter})")
+                }
+            };
+            if parts.len() > 0 {
+                rows.push(Row.value("CPU Cache (L${level})", std.text.join(parts, ", ")))
+            }
+        };
+        return rows
+    };
+    if lower == "editor" {
+        let opt = detect_editor()
+        if opt is .None { return [] }
+        let (_, _, _, exe, version) = opt ?? ("", "", "", "", "")
+        let val = if version.len() > 0 { "${exe} ${version}" } else { exe }
+        return [Row.value("Editor", val)]
+    };
+    if lower == "monitor" {
+        let rows: Vec<Row> = Vec.new()
+        for d in cache.displays {
+            let chead = if d.name.len() > 0 { "Monitor (${d.name})" } else { "Monitor".clone() }
+            let inch = std.f64.hypot(d.physical_width.to_f64(), d.physical_height.to_f64()) / 25.4
+            let ppi = if inch > 0.0 { std.f64.hypot(d.width.to_f64(), d.height.to_f64()) / inch } else { 0.0 }
+            let inch100 = (inch * 100.0 + 0.5).to_u64()
+            let ppi100 = (ppi * 100.0 + 0.5).to_u64()
+            let inch_text = "${inch100 / 100}.${if inch100 % 100 < 10 { "0${inch100 % 100}" } else { "${inch100 % 100}" }}"
+            let ppi_text = "${ppi100 / 100}.${if ppi100 % 100 < 10 { "0${ppi100 % 100}" } else { "${ppi100 % 100}" }}"
+            let hz = if d.refresh > 0.0 { d.refresh_text.clone() } else { "0" }
+            let hdr = if d.hdr_status == "Supported" || d.hdr_status == "Enabled" { " [HDR Compatible]" } else { "" }
+            let val = "${d.width}x${d.height} px @ ${hz} Hz - ${d.physical_width}x${d.physical_height} mm (${inch_text} inches, ${ppi_text} ppi)${hdr}"
+            let args: Vec<(str, str)> = [("name", d.name.clone()), ("width", "${d.width}"), ("height", "${d.height}"), ("physical-width", "${d.physical_width}"), ("physical-height", "${d.physical_height}"), ("refresh-rate", "${hz}"), ("inch", "${inch100 / 100}"), ("ppi", "${ppi100 / 100}"), ("manufacture-year", "${d.manufacture_year}"), ("manufacture-week", "${d.manufacture_week}"), ("serial", d.serial.clone()), ("hdr-compatible", if hdr.len() > 0 { "true" } else { "false" })]
+            rows.push(Row.value(chead, formatted_or(val, "monitor", opts, args)))
+        };
+        return rows
+    };
+    if lower == "terminalsize" {
+        let (cols, rows, xpix, ypix) = terminal_size()
+        if cols == 0 || rows == 0 { return [] }
+        let val = if xpix > 0 && ypix > 0 { "${cols} columns x ${rows} rows (${xpix}x${ypix}px)" } else { "${cols} columns x ${rows} rows" }
+        return [Row.value("Terminal Size", val)]
+    };
+    if lower == "version" {
+        return [Row.value(module_key(name, opts), "fastfetch ${FASTFETCH_VERSION} (${FASTFETCH_ARCH})")]
+    };
+    []
+}
+
+fn json_outcome(value: Json) -> JsonOutcome {
+    JsonOutcome.Ok(value.clone())
+}
+
+pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
+    let lower = std.text.ascii_lower_str(name)
+    if lower == "title" {
+        let t = detect_title()
+        let obj = json_obj()
+        obj = obj.add_u64("userId", t.user_id)
+        obj = obj.add_str("userName", t.user_name)
+        obj = obj.add_str("fullUserName", t.full_user_name)
+        obj = obj.add_str("hostName", t.host_name)
+        obj = obj.add_str("homeDir", t.home_dir)
+        obj = obj.add_str("exePath", t.exe_path)
+        obj = obj.add_str("userShell", t.user_shell)
+        obj = obj.add_u64("pid", t.pid)
+        obj = obj.add_str("cwd", t.cwd)
+        return json_outcome(obj)
+    };
+    if lower == "separator" || lower == "break" || lower == "colors" || lower == "terminalfont" {
+        if lower == "terminalfont" {
+            let shell = detect_shell()
+            let term = detect_terminal(shell)
+            let pname = if term.pretty_name.len() > 0 { term.pretty_name } else { term.process_name }
+            if pname.len() > 0 { return JsonOutcome.Error("Unknown terminal: ${pname}") }
+        };
+        return JsonOutcome.Unsupported
+    };
+    if lower == "os" {
+        let os = detect_os()
+        if os.name.len() == 0 && os.pretty_name.len() == 0 && os.id.len() == 0 {
+            return JsonOutcome.Error("Could not detect OS")
+        };
+        let obj = json_obj()
+        obj = obj.add_str("buildID", os.build_id)
+        obj = obj.add_str("codename", os.codename)
+        obj = obj.add_str("id", os.id)
+        obj = obj.add_str("idLike", os.id_like)
+        obj = obj.add_str("name", os.name)
+        obj = obj.add_str("prettyName", os.pretty_name)
+        obj = obj.add_str("variant", os.variant)
+        obj = obj.add_str("variantID", os.variant_id)
+        obj = obj.add_str("version", os.version)
+        obj = obj.add_str("versionID", os.version_id)
+        return json_outcome(obj)
+    };
+    if lower == "host" {
+        let h = detect_host()
+        if h.name.len() == 0 && h.family.len() == 0 { return JsonOutcome.Error("neither product_family nor product_name is set by O.E.M.") }
+        let obj = json_obj()
+        obj = obj.add_str("family", h.family)
+        obj = obj.add_str("name", h.name)
+        obj = obj.add_str("version", h.version)
+        obj = obj.add_str("sku", h.sku)
+        obj = obj.add_str("vendor", h.vendor)
+        obj = obj.add_str("serial", h.serial)
+        obj = obj.add_str("uuid", h.uuid)
+        return json_outcome(obj)
+    };
+    if lower == "kernel" {
+        let k = detect_kernel()
+        let obj = json_obj()
+        obj = obj.add_str("architecture", k.arch)
+        obj = obj.add_str("name", k.sysname)
+        obj = obj.add_str("release", k.release)
+        obj = obj.add_str("version", k.version)
+        obj = obj.add_u64("pageSize", k.page_size)
+        return json_outcome(obj)
+    };
+    if lower == "uptime" {
+        let ms = detect_uptime_ms()
+        let now_ns = std.time.wall_ns()
+        let now_ms = if now_ns > 0 { (now_ns / 1000000).to_u64() } else { 0 }
+        let boot_ms = if now_ms > ms { now_ms - ms } else { 0 }
+        let boot_secs = (boot_ms / 1000).to_i64()
+        let boot_str = if boot_ms > 0 { format_local_time(boot_secs, true, boot_ms) } else { "" }
+        let obj = json_obj()
+        obj = obj.add_u64("uptime", ms)
+        obj = obj.add_str("bootTime", boot_str)
+        return json_outcome(obj)
+    };
+    if lower == "packages" {
+        let p = detect_packages()
+        let obj = json_obj()
+        obj = obj.add_u64("all", packages_total(p))
+        if p.apk > 0 { obj = obj.add_u64("apk", p.apk) }
+        if p.appimage > 0 { obj = obj.add_u64("appimage", p.appimage) }
+        if p.dpkg > 0 { obj = obj.add_u64("dpkg", p.dpkg) }
+        if p.emerge > 0 { obj = obj.add_u64("emerge", p.emerge) }
+        if p.flatpak_system > 0 { obj = obj.add_u64("flatpakSystem", p.flatpak_system) }
+        if p.flatpak_user > 0 { obj = obj.add_u64("flatpakUser", p.flatpak_user) }
+        if p.nix_default > 0 { obj = obj.add_u64("nixDefault", p.nix_default) }
+        if p.nix_system > 0 { obj = obj.add_u64("nixSystem", p.nix_system) }
+        if p.nix_user > 0 { obj = obj.add_u64("nixUser", p.nix_user) }
+        if p.pacman > 0 { obj = obj.add_u64("pacman", p.pacman) }
+        if p.rpm > 0 { obj = obj.add_u64("rpm", p.rpm) }
+        if p.rum > 0 { obj = obj.add_u64("rum", p.rum) }
+        if p.snap > 0 { obj = obj.add_u64("snap", p.snap) }
+        if p.tce > 0 { obj = obj.add_u64("tce", p.tce) }
+        if p.pacman_branch.len() > 0 { obj = obj.add_str("pacmanBranch", p.pacman_branch) }
+        return json_outcome(obj)
+    };
+    if lower == "shell" {
+        let p = detect_shell()
+        if p.process_name.len() == 0 { return JsonOutcome.Error("Couldn't detect shell") }
+        let obj = json_obj()
+        obj = obj.add_str("exe", p.exe)
+        obj = obj.add_str("exeName", p.exe_name)
+        obj = obj.add_str("exePath", p.exe_path)
+        obj = obj.add_u64("pid", p.pid)
+        obj = obj.add_u64("ppid", p.ppid)
+        obj = obj.add_str("processName", p.process_name)
+        obj = obj.add_str("prettyName", p.pretty_name)
+        obj = obj.add_str("version", p.version)
+        if p.tty >= 0 { obj = obj.add_i64("tty", p.tty) } else { obj = obj.add("tty", Json.Null) }
+        return json_outcome(obj)
+    };
+    if lower == "terminal" {
+        let shell = detect_shell()
+        let p = detect_terminal(shell)
+        if p.process_name.len() == 0 { return JsonOutcome.Error("No terminal found") }
+        let obj = json_obj()
+        obj = obj.add_str("processName", p.process_name)
+        obj = obj.add_str("exe", p.exe)
+        obj = obj.add_str("exeName", p.exe_name)
+        obj = obj.add_str("exePath", p.exe_path)
+        obj = obj.add_u64("pid", p.pid)
+        obj = obj.add_u64("ppid", p.ppid)
+        obj = obj.add_str("prettyName", p.pretty_name)
+        obj = obj.add_str("version", p.version)
+        obj = obj.add_str("tty", "")
+        return json_outcome(obj)
+    };
+    if lower == "display" {
+        if cache.displays.len() == 0 { return JsonOutcome.Error("Couldn't detect display") }
+        let arr = json_arr()
+        for d in cache.displays {
+            let obj = json_obj()
+            obj = obj.add_u64("id", d.id)
+            obj = obj.add_str("name", d.name)
+            obj = obj.add("primary", Json.Bool(d.primary))
+            let output = json_obj()
+            output = output.add_u64("width", d.width)
+            output = output.add_u64("height", d.height)
+            output = output.add_raw("refreshRate", d.refresh_text)
+            output = output.add("drrStatus", Json.Null)
+            output = output.add_u64("dpi", d.dpi)
+            obj = obj.add_arr("output", output)
+            let scaled = json_obj()
+            scaled = scaled.add_u64("width", d.width)
+            scaled = scaled.add_u64("height", d.height)
+            obj = obj.add_arr("scaled", scaled)
+            let preferred = json_obj()
+            preferred = preferred.add_u64("width", d.preferred_width)
+            preferred = preferred.add_u64("height", d.preferred_height)
+            preferred = preferred.add_raw("refreshRate", d.preferred_refresh_text)
+            obj = obj.add_arr("preferred", preferred)
+            let physical = json_obj()
+            physical = physical.add_u64("width", d.physical_width)
+            physical = physical.add_u64("height", d.physical_height)
+            obj = obj.add_arr("physical", physical)
+            obj = obj.add_u64("rotation", d.rotation)
+            obj = obj.add_u64("bitDepth", d.bit_depth)
+            obj = obj.add_str("hdrStatus", d.hdr_status)
+            obj = obj.add_str("type", d.display_type)
+            if d.manufacture_year != 0 {
+                let md = json_obj()
+                md = md.add_u64("year", d.manufacture_year)
+                md = md.add_u64("week", d.manufacture_week)
+                obj = obj.add_arr("manufactureDate", md)
+            } else {
+                obj = obj.add("manufactureDate", Json.Null)
+            }
+            if d.serial.len() > 0 { obj = obj.add_str("serial", d.serial) } else { obj = obj.add("serial", Json.Null) }
+            obj = obj.add_str("platformApi", d.platform_api)
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "de" {
+        let de = cache.de
+        if de.pretty_name.len() == 0 { return JsonOutcome.Error("No DE found") }
+        let obj = json_obj()
+        obj = obj.add_str("processName", de.process_name)
+        obj = obj.add_str("prettyName", de.pretty_name)
+        obj = obj.add_str("version", de.version)
+        return json_outcome(obj)
+    };
+    if lower == "wm" {
+        let wm = cache.wm
+        if wm.pretty_name.len() == 0 { return JsonOutcome.Error("No WM found") }
+        let obj = json_obj()
+        obj = obj.add_str("processName", wm.process_name)
+        obj = obj.add_str("prettyName", wm.pretty_name)
+        obj = obj.add_str("protocolName", wm.protocol_name)
+        obj = obj.add_str("pluginName", "")
+        obj = obj.add_str("version", wm.version)
+        return json_outcome(obj)
+    };
+    if lower == "wmtheme" {
+        if cache.wm_theme.len() == 0 { return JsonOutcome.Error("Couldn't find WM theme in DConf or GSettings") }
+        return json_outcome(Json.Str(cache.wm_theme.clone()))
+    };
+    if lower == "theme" {
+        let a = cache.theme1.clone()
+        let b = cache.theme2.clone()
+        if a.len() == 0 && b.len() == 0 { return JsonOutcome.Error("No themes found") }
+        let obj = json_obj()
+        obj = obj.add_str("theme1", a)
+        obj = obj.add_str("theme2", b)
+        return json_outcome(obj)
+    };
+    if lower == "icons" {
+        let a = cache.icons1.clone()
+        let b = cache.icons2.clone()
+        if a.len() == 0 && b.len() == 0 { return JsonOutcome.Error("No icons could be found") }
+        let obj = json_obj()
+        obj = obj.add_str("icons1", a)
+        obj = obj.add_str("icons2", b)
+        return json_outcome(obj)
+    };
+    if lower == "font" {
+        if cache.font_display.len() == 0 { return JsonOutcome.Error("No fonts found") }
+        let obj = json_obj()
+        obj = obj.add_str("display", cache.font_display.clone())
+        let arr = json_arr()
+        for f in cache.fonts {
+            arr = arr.add_value(Json.Str(f.clone()))
+        };
+        obj = obj.add_arr("fonts", arr)
+        return json_outcome(obj)
+    };
+    if lower == "cursor" {
+        let theme = cache.cursor_theme.clone()
+        let size = cache.cursor_size.clone()
+        if theme.len() == 0 { return JsonOutcome.Error("Couldn't find cursor") }
+        let obj = json_obj()
+        obj = obj.add_str("theme", theme)
+        obj = obj.add_str("size", size)
+        return json_outcome(obj)
+    };
+    if lower == "cpu" {
+        let cpu = detect_cpu()
+        if cpu.name.len() == 0 && cpu.vendor.len() == 0 && cpu.cores_online <= 1 {
+            return JsonOutcome.Error("Failed to detect CPU")
+        };
+        let obj = json_obj()
+        obj = obj.add_str("cpu", cpu.name)
+        obj = obj.add_str("vendor", cpu.vendor)
+        obj = obj.add_u64("packages", cpu.packages)
+        let cores = json_obj()
+        cores = cores.add_u64("physical", cpu.cores_physical)
+        cores = cores.add_u64("logical", cpu.cores_logical)
+        cores = cores.add_u64("online", cpu.cores_online)
+        obj = obj.add_arr("cores", cores)
+        let freq = json_obj()
+        freq = freq.add_u64("base", cpu.freq_base)
+        freq = freq.add_u64("max", cpu.freq_max)
+        obj = obj.add_arr("frequency", freq)
+        let core_types = json_arr()
+        for i in 0..cpu.core_type_counts.len() {
+            let ct = json_obj()
+            ct = ct.add_u64("count", cpu.core_type_counts[i])
+            ct = ct.add_u64("freq", cpu.core_type_freqs[i])
+            core_types = core_types.add_value(ct)
+        };
+        obj = obj.add_arr("coreTypes", core_types)
+        match cpu.temperature {
+            .Some(t) => obj = obj.add_f64("temperature", t),
+            .None => obj = obj.add("temperature", Json.Null),
+        };
+        match cpu.march {
+            .Some(m) => obj = obj.add_str("march", m),
+            .None => obj = obj.add("march", Json.Null),
+        };
+        obj = obj.add_u64("numaNodes", cpu.numa_nodes)
+        match cpu.code_name {
+            .Some(c) => obj = obj.add_str("codeName", c),
+            .None => obj = obj.add("codeName", Json.Null),
+        };
+        match cpu.technology {
+            .Some(t) => obj = obj.add_str("technology", t),
+            .None => obj = obj.add("technology", Json.Null),
+        };
+        return json_outcome(obj)
+    };
+    if lower == "gpu" {
+        let gpus = detect_gpus()
+        let arr = json_arr()
+        for g in gpus {
+            let obj = json_obj()
+            obj = obj.add_opt_u64("index", g.index)
+            obj = obj.add_opt_u64("coreCount", .None)
+            obj = obj.add_opt_f64("coreUsage", g.core_usage)
+            let memory = json_obj()
+            let dedicated = json_obj()
+            dedicated = dedicated.add_opt_u64("total", g.dedicated_total)
+            dedicated = dedicated.add_opt_u64("used", g.dedicated_used)
+            memory = memory.add_arr("dedicated", dedicated)
+            let shared = json_obj()
+            shared = shared.add_opt_u64("total", g.shared_total)
+            shared = shared.add_opt_u64("used", g.shared_used)
+            memory = memory.add_arr("shared", shared)
+            if g.memory_type.len() == 0 { memory = memory.add("type", Json.Null) } else { memory = memory.add_str("type", g.memory_type) }
+            obj = obj.add_arr("memory", memory)
+            obj = obj.add_str("driver", g.driver)
+            obj = obj.add_str("name", g.name)
+            match g.temperature {
+                .Some(t) => obj = obj.add_f64("temperature", t),
+                .None => obj = obj.add("temperature", Json.Null),
+            };
+            if g.gpu_type == "Unknown" { obj = obj.add("type", Json.Null) } else { obj = obj.add_str("type", g.gpu_type) }
+            obj = obj.add_str("vendor", g.vendor)
+            obj = obj.add_str("platformApi", g.platform_api)
+            if g.frequency != 0 { obj = obj.add_u64("frequency", g.frequency) } else { obj = obj.add("frequency", Json.Null) }
+            obj = obj.add_u64("deviceId", g.device_id)
+            if g.pcie_max_gen == 0 && g.pcie_cur_gen == 0 {
+                obj = obj.add("pcieSpeed", Json.Null)
+            } else {
+                let pcie = json_obj()
+                let mx = json_obj()
+                mx = mx.add_u64("gen", g.pcie_max_gen)
+                mx = mx.add_u64("lanes", g.pcie_max_lanes)
+                pcie = pcie.add_arr("max", mx)
+                let cur = json_obj()
+                cur = cur.add_u64("gen", g.pcie_cur_gen)
+                cur = cur.add_u64("lanes", g.pcie_cur_lanes)
+                pcie = pcie.add_arr("current", cur)
+                obj = obj.add_arr("pcieSpeed", pcie)
+            };
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "memory" {
+        let m = detect_memory()
+        if m.total == 0 { return JsonOutcome.Error("Failed to detect memory") }
+        let obj = json_obj()
+        obj = obj.add_u64("total", m.total)
+        obj = obj.add_u64("used", m.used)
+        return json_outcome(obj)
+    };
+    if lower == "swap" {
+        let swaps = detect_swap()
+        let arr = json_arr()
+        for s in swaps {
+            let obj = json_obj()
+            obj = obj.add_str("name", s.name)
+            obj = obj.add_u64("used", s.used)
+            obj = obj.add_u64("total", s.total)
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "disk" {
+        let disks = detect_disks()
+        let arr = json_arr()
+        for d in disks {
+            let obj = json_obj()
+            let bytes = json_obj()
+            bytes = bytes.add_u64("free", d.bytes_free)
+            bytes = bytes.add_u64("total", d.bytes_total)
+            obj = obj.add_arr("bytes", bytes)
+            let files = json_obj()
+            if d.files_total == 0 { files = files.add("total", Json.Null); files = files.add("used", Json.Null) } else { files = files.add_u64("total", d.files_total); files = files.add_u64("used", d.files_used) }
+            obj = obj.add_arr("files", files)
+            obj = obj.add_str("filesystem", d.filesystem)
+            obj = obj.add_str("mountpoint", d.mountpoint)
+            obj = obj.add_str("mountFrom", d.mount_from)
+            obj = obj.add_str("name", d.name)
+            let vt = json_arr()
+            if (d.volume_type & 2) != 0 { vt = vt.add_value(Json.Str("External")) }
+            if (d.volume_type & 4) != 0 { vt = vt.add_value(Json.Str("Subvolume")) }
+            if (d.volume_type & 8) != 0 { vt = vt.add_value(Json.Str("Hidden")) }
+            if (d.volume_type & 16) != 0 { vt = vt.add_value(Json.Str("Read-only")) }
+            if (d.volume_type & 1) != 0 { vt = vt.add_value(Json.Str("Regular")) }
+            obj = obj.add_arr("volumeType", vt)
+            if d.create_time_ms > 0 {
+                let sec = (d.create_time_ms / 1000).to_i64()
+                let tstr = format_local_time(sec, true, d.create_time_ms)
+                obj = obj.add_str("createTime", tstr)
+            }
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "localip" {
+        let ips = detect_localips()
+        let arr = json_arr()
+        for ip in ips {
+            let obj = json_obj()
+            obj = obj.add_str("name", ip.name)
+            let dr = json_obj()
+            if ip.default_route.contains("ipv4") { dr = dr.add("ipv4", Json.Bool(true)) }
+            obj = obj.add_arr("defaultRoute", dr)
+            obj = obj.add_str("ipv4", ip.ipv4)
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "battery" {
+        let bats = detect_batteries()
+        let arr = json_arr()
+        for b in bats {
+            let obj = json_obj()
+            obj = obj.add_str("manufacturer", b.manufacturer)
+            obj = obj.add_str("manufactureDate", b.manufacture_date)
+            obj = obj.add_str("modelName", b.model_name)
+            obj = obj.add_str("technology", b.technology)
+            obj = obj.add_str("serial", b.serial)
+            obj = obj.add_str("status", b.status)
+            obj = obj.add_f64("capacity", b.capacity)
+            obj = obj.add_u64("cycleCount", b.cycle_count)
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "poweradapter" {
+        let adapters = detect_adapters()
+        let arr = json_arr()
+        for a in adapters {
+            let obj = json_obj()
+            obj = obj.add_str("description", a.description)
+            obj = obj.add_str("manufacturer", a.manufacturer)
+            obj = obj.add_str("modelName", a.model_name)
+            obj = obj.add_str("name", a.name)
+            obj = obj.add_str("serial", a.serial)
+            obj = obj.add_i64("watts", a.watts)
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "locale" {
+        return json_outcome(Json.Str(detect_locale()))
+    };
+    if lower == "loadavg" {
+        let tokens = whitespace_tokens(read_optional("/proc/loadavg"))
+        if tokens.len() < 3 { return JsonOutcome.Error("Failed to detect load average") }
+        let arr = json_arr()
+        for i in 0..3 {
+            let arr_value = normalize_float_text(tokens[i].clone())
+            arr = arr.add_value(Json.RawNum(arr_value))
+        };
+        return json_outcome(arr)
+    };
+    if lower == "users" {
+        let users = detect_users()
+        let arr = json_arr()
+        for i in 0..users.len() {
+            let u = users[i]
+            let obj = json_obj()
+            obj = obj.add_str("name", u.name.clone())
+            obj = obj.add_str("hostName", u.host.clone())
+            obj = obj.add_str("sessionName", u.session.clone())
+            obj = obj.add_str("clientIp", "")
+            let sec = (u.login_ms / 1000).to_i64()
+            let tstr = if u.login_ms > 0 { format_local_time(sec, true, u.login_ms) } else { "" }
+            obj = obj.add_str("loginTime", tstr)
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "processes" {
+        let (procs, threads) = detect_processes()
+        if procs == 0 { return JsonOutcome.Error("Failed to detect processes") }
+        let obj = json_obj()
+        obj = obj.add_u64("processes", procs)
+        obj = obj.add_u64("threads", threads)
+        return json_outcome(obj)
+    };
+    if lower == "bios" {
+        let b = detect_bios()
+        let obj = json_obj()
+        obj = obj.add_str("date", b.date)
+        obj = obj.add_str("release", b.release)
+        obj = obj.add_str("vendor", b.vendor)
+        obj = obj.add_str("version", b.version)
+        obj = obj.add_str("type", b.firmware_type)
+        return json_outcome(obj)
+    };
+    if lower == "board" {
+        let b = detect_board()
+        if b.name.len() == 0 { return JsonOutcome.Error("board_name is not set.") }
+        let obj = json_obj()
+        obj = obj.add_str("name", b.name)
+        obj = obj.add_str("vendor", b.vendor)
+        obj = obj.add_str("version", b.version)
+        obj = obj.add_str("serial", b.serial)
+        return json_outcome(obj)
+    };
+    if lower == "chassis" {
+        let opt = detect_chassis()
+        if opt is .None { return JsonOutcome.Error("chassis_type is not set by O.E.M.") }
+        let c = opt ?? ChassisData { chassis_type: "", vendor: "", version: "", serial: "" }
+        if c.chassis_type.len() == 0 { return JsonOutcome.Error("chassis_type is not set by O.E.M.") }
+        let obj = json_obj()
+        obj = obj.add_str("type", c.chassis_type)
+        obj = obj.add_str("vendor", c.vendor)
+        obj = obj.add_str("version", c.version)
+        obj = obj.add_str("serial", c.serial)
+        return json_outcome(obj)
+    };
+    if lower == "bootmgr" {
+        let opt = detect_bootmgr()
+        if opt is .None { return JsonOutcome.Error("Failed to read efivar: BootCurrent") }
+        let b = opt ?? BootData { name: "", firmware: "", order: 0, secure_boot: false }
+        let obj = json_obj()
+        obj = obj.add_str("name", b.name)
+        obj = obj.add_str("firmware", b.firmware)
+        obj = obj.add_u64("order", b.order)
+        obj = obj.add("secureBoot", Json.Bool(b.secure_boot))
+        return json_outcome(obj)
+    };
+    if lower == "initsystem" {
+        let opt = detect_init()
+        if opt is .None { return JsonOutcome.Error("Failed to detect init system") }
+        let i = opt ?? InitData { name: "", exe: "", version: "", pid: 1 }
+        let obj = json_obj()
+        obj = obj.add_str("name", i.name)
+        obj = obj.add_str("exe", i.exe)
+        obj = obj.add_str("version", i.version)
+        obj = obj.add_u64("pid", i.pid)
+        return json_outcome(obj)
+    };
+    if lower == "datetime" {
+        let now_ns = std.time.wall_ns()
+        let now_ms = if now_ns > 0 { (now_ns / 1000000).to_u64() } else { 0 }
+        let tstr = format_local_time((now_ms / 1000).to_i64(), true, now_ms)
+        return json_outcome(Json.Str(tstr))
+    };
+    if lower == "dns" {
+        let servers = detect_dns()
+        let arr = json_arr()
+        for s in servers { arr = arr.add_value(Json.Str(s.clone())) }
+        return json_outcome(arr)
+    };
+    if lower == "cpucache" {
+        let caches = detect_caches()
+        let obj = json_obj()
+        for level in 1..=4u64 {
+            let arr = json_arr()
+            for c in caches {
+                if c.level != level { continue }
+                let e = json_obj()
+                e = e.add_u64("size", c.size)
+                e = e.add_u64("num", c.num)
+                e = e.add_u64("lineSize", c.line_size)
+                e = e.add_str("type", c.kind.clone())
+                arr = arr.add_value(e)
+            };
+            let empty = match arr { .Arr(items) => items.len() == 0, _ => true }
+            if !empty {
+                obj = obj.add_arr("l${level}", arr)
+            }
+        };
+        return json_outcome(obj)
+    };
+    if lower == "editor" {
+        let opt = detect_editor()
+        if opt is .None { return JsonOutcome.Error("$$VISUAL or $$EDITOR not set") }
+        let (kind, name, path, exe, version) = opt ?? ("", "", "", "", "")
+        let obj = json_obj()
+        obj = obj.add_str("type", kind)
+        obj = obj.add_str("name", name)
+        obj = obj.add_str("path", path)
+        obj = obj.add_str("exe", exe)
+        obj = obj.add_str("version", version)
+        return json_outcome(obj)
+    };
+    if lower == "monitor" {
+        return JsonOutcome.Error("Monitor module is an alias of Display module")
+    };
+    if lower == "terminalsize" {
+        let (cols, rows, xpix, ypix) = terminal_size()
+        if cols == 0 || rows == 0 { return JsonOutcome.Error("Failed to detect terminal size") }
+        let obj = json_obj()
+        obj = obj.add_u64("width", cols)
+        obj = obj.add_u64("height", rows)
+        obj = obj.add_u64("widthPx", xpix)
+        obj = obj.add_u64("heightPx", ypix)
+        return json_outcome(obj)
+    };
+    JsonOutcome.Error("Unsupported module: ${name}")
+}
