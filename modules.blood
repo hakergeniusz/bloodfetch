@@ -55,6 +55,7 @@ fn module_display_key(name: str) -> str {
     if lower == "keyboard" { return "Keyboard" }
     if lower == "mouse" { return "Mouse" }
     if lower == "physicalmemory" { return "Physical Memory" }
+    if lower == "physicaldisk" { return "Physical Disk" }
     if lower == "terminaltheme" { return "Terminal Theme" }
     if lower == "media" { return "Media" }
     if lower == "player" { return "Player" }
@@ -718,6 +719,22 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         };
         return rows
     };
+    if lower == "physicaldisk" {
+        let disks = detect_physical_disks()
+        let rows: Vec<Row> = Vec.new()
+        for d in disks {
+            let key = if d.name.len() > 0 { "Physical Disk (${d.name})" } else { "Physical Disk (${d.dev_path})" }
+            let val = format_size(d.size)
+            let parts: Vec<str> = Vec.new()
+            if d.kind.len() > 0 { parts.push(d.kind.clone()) }
+            if d.removable_known { parts.push(if d.removable { "Removable".clone() } else { "Fixed".clone() }) }
+            if d.read_only_known && d.read_only { parts.push("Read-only".clone()) }
+            if parts.len() > 0 { val = "${val} [${std.text.join(parts, ", ")}]" }
+            let args: Vec<(str, str)> = [("size", format_size(d.size)), ("name", d.name.clone()), ("interconnect", d.interconnect.clone()), ("dev-path", d.dev_path.clone()), ("serial", d.serial.clone()), ("physical-type", d.kind.clone()), ("removable-type", if d.removable { "Removable".clone() } else { "Fixed".clone() }), ("readonly-type", if d.read_only { "Read-only".clone() } else { "".clone() }), ("revision", d.revision.clone())]
+            rows.push(Row.value(key, formatted_or(val, "physicaldisk", opts, args)))
+        };
+        return rows
+    };
     if lower == "physicalmemory" {
         let devices = detect_physical_memory()
         let rows: Vec<Row> = Vec.new()
@@ -1375,6 +1392,29 @@ pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sy
             obj = obj.add_str("serial", d.serial.clone())
             obj = obj.add_str("name", d.name.clone())
             obj = obj.add("ignored", Json.Bool(false))
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "physicaldisk" {
+        let disks = detect_physical_disks()
+        let arr = json_arr()
+        for d in disks {
+            let obj = json_obj()
+            obj = obj.add_str("name", d.name.clone())
+            obj = obj.add_str("devPath", d.dev_path.clone())
+            obj = obj.add_str("interconnect", d.interconnect.clone())
+            obj = obj.add_str("kind", d.kind.clone())
+            obj = obj.add_u64("size", d.size)
+            obj = obj.add_str("serial", d.serial.clone())
+            if d.removable_known { obj = obj.add("removable", Json.Bool(d.removable)) } else { obj = obj.add("removable", Json.Null) }
+            if d.read_only_known { obj = obj.add("readOnly", Json.Bool(d.read_only)) } else { obj = obj.add("readOnly", Json.Null) }
+            obj = obj.add("unknown", Json.Bool(false))
+            obj = obj.add_str("revision", d.revision.clone())
+            obj = obj.add("temperature", Json.Null)
+            obj = obj.add("percentUsed", Json.Null)
+            obj = obj.add("availableSpare", Json.Null)
+            obj = obj.add("criticalWarning", Json.Null)
             arr = arr.add_value(obj)
         };
         return json_outcome(arr)

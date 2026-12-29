@@ -643,3 +643,79 @@ pub fn detect_physical_memory() -> Vec<MemoryDevice> needs { std.sys.Fs } {
     };
     out
 }
+
+pub struct PhysicalDiskData {
+    pub name: str
+    pub dev_path: str
+    pub interconnect: str
+    pub kind: str
+    pub size: u64
+    pub serial: str
+    pub removable: bool
+    pub removable_known: bool
+    pub read_only: bool
+    pub read_only_known: bool
+    pub revision: str
+}
+
+fn read_first_byte(path: str) -> Option<u8> needs { std.sys.Fs } {
+    let text = read_optional(path)
+    if text.len() == 0 { return .None }
+    .Some(text.byte(0))
+}
+
+pub fn detect_physical_disks() -> Vec<PhysicalDiskData> needs { std.sys.Fs, Native, std.mem.Arena, Gio } {
+    let out: Vec<PhysicalDiskData> = Vec.new()
+    let entries = try { std.sys.Fs.list("/sys/block")? } catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        if e.name.len() == 0 || e.name.byte(0) == '.' { continue }
+        let base = "/sys/block/${e.name}"
+        let size_sectors = parse_u64_extra(read_optional("${base}/size").trim().clone())
+        let size = size_sectors * 512
+        if size == 0 { continue }
+        let dev_path = "/dev/${e.name}".clone()
+        let has_device = try { std.sys.Fs.exists("${base}/device")? } catch { std.sys.IoError { .. } => false }
+        let name = e.name.clone()
+        let interconnect = "Virtual".clone()
+        let kind = "Virtual".clone()
+        let serial = "".clone()
+        let revision = "".clone()
+        if has_device {
+            let vendor = read_trimmed("${base}/device/vendor")
+            let model = read_trimmed("${base}/device/model")
+            if vendor.len() > 0 || model.len() > 0 {
+                name = if vendor.len() > 0 && model.len() > 0 { "${vendor} ${model}" } else if vendor.len() > 0 { vendor } else { model }
+            };
+            if e.name.starts_with("nvme") {
+                interconnect = "NVMe".clone()
+            } else if e.name.starts_with("mmcblk") {
+                interconnect = "MMC".clone()
+            } else {
+                let target = realpath("${base}/device")
+                if target.contains("/usb") { interconnect = "USB".clone() }
+                else if target.contains("/ata") { interconnect = "ATA".clone() }
+                else if target.contains("/scsi") { interconnect = "SCSI".clone() }
+                else if target.contains("/nvme") { interconnect = "NVMe".clone() }
+                else if target.contains("/virtio") { interconnect = "VirtIO".clone() }
+                else {
+                    let transport = read_trimmed("${base}/device/transport")
+                    if transport.len() > 0 { interconnect = transport }
+                }
+            };
+            let rot = read_first_byte("${base}/queue/rotational")
+            if rot is .Some(v) && v == '0' { kind = "SSD".clone() } else { kind = "HDD".clone() }
+            serial = read_trimmed("${base}/device/serial")
+            let fw = read_trimmed("${base}/device/firmware_rev")
+            let rv = read_trimmed("${base}/device/rev")
+            revision = if fw.len() > 0 { fw } else { rv }
+        };
+        let rem = read_first_byte("${base}/removable")
+        let removable_known = rem is .Some(_)
+        let removable = rem is .Some(v) && v == '1'
+        let ro = read_first_byte("${base}/ro")
+        let read_only_known = ro is .Some(_)
+        let read_only = ro is .Some(v) && v == '1'
+        out.push(PhysicalDiskData { name, dev_path, interconnect, kind, size, serial, removable, removable_known, read_only, read_only_known, revision })
+    };
+    out
+}

@@ -62,6 +62,7 @@ fn json_type_name(name: str) -> str {
     if lower == "keyboard" { return "Keyboard" }
     if lower == "mouse" { return "Mouse" }
     if lower == "physicalmemory" { return "PhysicalMemory" }
+    if lower == "physicaldisk" { return "PhysicalDisk" }
     if lower == "terminaltheme" { return "TerminalTheme" }
     if lower == "media" { return "Media" }
     if lower == "player" { return "Player" }
