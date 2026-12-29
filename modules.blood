@@ -639,10 +639,10 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
             let ppi100 = (ppi * 100.0 + 0.5).to_u64()
             let inch_text = "${inch100 / 100}.${if inch100 % 100 < 10 { "0${inch100 % 100}" } else { "${inch100 % 100}" }}"
             let ppi_text = "${ppi100 / 100}.${if ppi100 % 100 < 10 { "0${ppi100 % 100}" } else { "${ppi100 % 100}" }}"
-            let hz = if d.refresh > 0.0 { d.refresh_text.clone() } else { "0" }
+            let hz_part = if d.refresh > 0.0 { " @ ${d.refresh_text} Hz" } else { "" }
             let hdr = if d.hdr_status == "Supported" || d.hdr_status == "Enabled" { " [HDR Compatible]" } else { "" }
-            let val = "${d.width}x${d.height} px @ ${hz} Hz - ${d.physical_width}x${d.physical_height} mm (${inch_text} inches, ${ppi_text} ppi)${hdr}"
-            let args: Vec<(str, str)> = [("name", d.name.clone()), ("width", "${d.width}"), ("height", "${d.height}"), ("physical-width", "${d.physical_width}"), ("physical-height", "${d.physical_height}"), ("refresh-rate", "${hz}"), ("inch", "${inch100 / 100}"), ("ppi", "${ppi100 / 100}"), ("manufacture-year", "${d.manufacture_year}"), ("manufacture-week", "${d.manufacture_week}"), ("serial", d.serial.clone()), ("hdr-compatible", if hdr.len() > 0 { "true" } else { "false" })]
+            let val = "${d.width}x${d.height} px${hz_part} - ${d.physical_width}x${d.physical_height} mm (${inch_text} inches, ${ppi_text} ppi)${hdr}"
+            let args: Vec<(str, str)> = [("name", d.name.clone()), ("width", "${d.width}"), ("height", "${d.height}"), ("physical-width", "${d.physical_width}"), ("physical-height", "${d.physical_height}"), ("refresh-rate", if d.refresh > 0.0 { "${(d.refresh + 0.5).to_u64()}" } else { "" }), ("inch", "${inch100 / 100}"), ("ppi", "${ppi100 / 100}"), ("manufacture-year", "${d.manufacture_year}"), ("manufacture-week", "${d.manufacture_week}"), ("serial", d.serial.clone()), ("hdr-compatible", if hdr.len() > 0 { "true" } else { "false" })]
             rows.push(Row.value(chead, formatted_or(val, "monitor", opts, args)))
         };
         return rows
