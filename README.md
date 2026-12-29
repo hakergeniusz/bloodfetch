@@ -12,6 +12,14 @@ Fastfetch-parity system fetch written in Blood, derived from Ross Bratton's `bfe
 - JSONC config loading (`config.jsonc`/`config.json5`), automatic config lookup gated on `NO_CONFIG`, `-c -` stdin configs, presets, module entries (`type`, `key`, `format`, `text`, command options, top/codec/brightness/publicip/weather/language/disk/localip/packages/display/cpu/dns/swap/title options), and `logo`/`general`/`display` root settings
 - Optional probes use helper executables (`pactl`, `bluetoothctl`, `ddcutil`-free DDC/CI via I2C, `eglinfo`, `vulkaninfo`, `curl`) only when those modules are selected; the default output path spawns no child processes
 
+## Install
+
+```sh
+./install.sh
+```
+
+Installs to `~/.local/bin/bloodfetch` by default. Use `--prefix DIR` or `--bin-dir DIR` to change the destination, `--no-build` to install an existing `./bloodfetch`, or `DESTDIR` for staged package installs. On pre-AVX2 x86-64 machines set `BLOOD_CPU=generic`.
+
 ## Build, test, benchmark
 
 ```sh
