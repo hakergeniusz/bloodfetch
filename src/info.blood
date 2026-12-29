@@ -214,6 +214,7 @@ pub struct LocalIpData {
     pub default_route: str
     pub mtu: i64
     pub speed: i64
+    pub flags: str
 }
 
 pub struct BatteryData {

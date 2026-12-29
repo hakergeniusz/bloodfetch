@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     entry: "bloodfetch.main"
     ffi: Ffi {
-        symbols: ["statvfs", "getuid", "getpagesize", "readlink", "uname", "bf_settings_get_string", "bf_settings_get_int", "bf_dbus_property_string", "bf_gdbus_call_text", "bf_format_local_time", "bf_cpu_identify", "bf_statx_btime_ms", "bf_terminal_size", "bf_realpath", "bf_logo_lookup", "bf_drm_current", "bf_dconf_lookup", "bf_readdir_csv", "bf_camera_info", "bf_mutter_mode", "bf_run_cmd", "bf_opencl_info", "bf_codec_info", "bf_wifi_info", "bf_brightness_info", "bf_run_command", "bf_help_raw", "bf_option_help", "bf_logo_color_lookup", "bf_set_ddcci_enabled", "bf_misc_text", "bf_read_stdin", "bf_logo_template_lookup", "bf_display_name"],
+        symbols: ["statvfs", "getuid", "getpagesize", "readlink", "uname", "bf_settings_get_string", "bf_settings_get_int", "bf_dbus_property_string", "bf_gdbus_call_text", "bf_format_local_time", "bf_cpu_identify", "bf_statx_btime_ms", "bf_terminal_size", "bf_realpath", "bf_logo_lookup", "bf_drm_current", "bf_dconf_lookup", "bf_readdir_csv", "bf_camera_info", "bf_mutter_mode", "bf_run_cmd", "bf_opencl_info", "bf_codec_info", "bf_wifi_info", "bf_brightness_info", "bf_run_command", "bf_help_raw", "bf_option_help", "bf_logo_color_lookup", "bf_set_ddcci_enabled", "bf_misc_text", "bf_read_stdin", "bf_logo_template_lookup", "bf_display_name", "bf_watch_install_handlers", "bf_watch_pause", "bf_watch_stop_requested", "bf_ipv4_list"],
         linux: Link {
             c_sources: ["src/gio_shim.c"],
             c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra", "-I/usr/include/libdrm"],

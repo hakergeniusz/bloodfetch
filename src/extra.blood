@@ -2108,3 +2108,27 @@ pub fn detect_bluetooth_devices() -> Vec<BluetoothDeviceData> needs { std.sys.Fs
     };
     out
 }
+
+
+pub fn detect_gpu_temp() -> Option<f64> needs { Gio, std.mem.Arena, std.sys.Fs } {
+    let out = run_cmd("nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader,nounits 2>/dev/null")
+    for line in out.lines() {
+        let t = line.trim().clone()
+        if t.len() > 0 {
+            let v = parse_f64_extra(t)
+            if v > 0.0 { return .Some(v) }
+        }
+    };
+    let drm = try { std.sys.Fs.list("/sys/class/drm")? } catch { std.sys.IoError { .. } => Vec.new() }
+    for e in drm {
+        if !e.name.starts_with("card") || e.name.contains("-") { continue }
+        let base = "/sys/class/drm/${e.name}/device/hwmon"
+        let hw = try { std.sys.Fs.list(base)? } catch { std.sys.IoError { .. } => Vec.new() }
+        for h in hw {
+            let raw = read_trimmed("${base}/${h.name}/temp1_input")
+            let v = parse_f64_extra(raw.clone())
+            if raw.len() > 0 && v > 0.0 { return .Some(v / 1000.0) }
+        }
+    };
+    .None
+}

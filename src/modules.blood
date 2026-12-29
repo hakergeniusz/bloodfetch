@@ -507,6 +507,46 @@ fn disk_show_default(d: DiskData) -> bool {
     (d.volume_type & 44u64) == 0
 }
 
+fn disk_glob_match(pattern: str, value: str) -> bool {
+    let pi: u64 = 0
+    let vi: u64 = 0
+    let star: i64 = -1
+    let match_i: u64 = 0
+    while vi < value.len() {
+        if pi < pattern.len() && pattern.byte(pi) == value.byte(vi) {
+            pi += 1; vi += 1; continue
+        } else if pi < pattern.len() && pattern.byte(pi) == '?' {
+            pi += 1; vi += 1; continue
+        } else if pi < pattern.len() && pattern.byte(pi) == '*' {
+            star = pi.to_i64(); pi += 1; match_i = vi; continue
+        } else if star >= 0 {
+            pi = (star.to_u64()) + 1; match_i += 1; vi = match_i; continue
+        };
+        return false
+    };
+    while pi < pattern.len() && pattern.byte(pi) == '*' { pi += 1 };
+    pi == pattern.len()
+}
+
+fn disk_hide_by_cfg(d: DiskData, cm: ConfigModule) -> bool {
+    let mp = d.mountpoint.clone()
+    if cm.disk_hide_given {
+        let n = cm.disk_hide_folders.len()
+        let idx: u64 = 0
+        while idx < n {
+            if disk_glob_match(cm.disk_hide_folders[idx], mp) { return true };
+            idx += 1
+        };
+        false
+    } else {
+        disk_glob_match("/efi", mp.clone()) || disk_glob_match("/boot", mp.clone()) || disk_glob_match("/boot/*", mp.clone())
+    }
+}
+
+fn disk_show_by_types(d: DiskData, cm: ConfigModule) -> bool {
+    disk_show_default(d)
+}
+
 fn localip_text_value(ip: LocalIpData) -> str {
     let out = ip.ipv4.clone()
     if ip.ipv6.len() > 0 {
@@ -769,7 +809,13 @@ fn render_custom_format(template: str, color: bool) -> str needs { std.sys.Env, 
 pub fn module_text(name: str, opts: Options, cache: DesktopCache, cfg: Option<ConfigModule>) -> Vec<Row> needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
     let lower = std.text.ascii_lower_str(name)
     if lower == "title" {
-        let t = detect_title()
+        let cm = (cfg ?? default_config_module("")).clone()
+        let t0 = detect_title()
+        let t = t0.clone()
+        if !cm.title_fqdn {
+            let dot = try { t.host_name.find(".")? } catch { std.NotFound { .. } => t.host_name.len() }
+            t.host_name = t.host_name[0..dot].clone()
+        };
         let fmt = format_override("title", opts)
         let has_key = has_key_override("title", opts)
         if fmt is .Some(template) {
@@ -985,18 +1031,31 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache, cfg: Option<Co
         let cores = cpu_cores_text(cpu.clone())
         let temp_opt: Option<f64> = if cm.cpu_temp { detect_cpu_temp() } else { cpu.temperature }
         let temp_text = match temp_opt { .Some(t) => format_temp_text(t), .None => "" }
+        if cm.cpu_temp && temp_text.len() > 0 && format_override("cpu", opts) is .None {
+            text = "${text} - ${temp_text}"
+        }
         let freq_base = ffreq(cpu.freq_base, opts)
         let freq_max = ffreq(cpu.freq_max, opts)
         let args: Vec<(str, str)> = [("name", cpu.name.clone()), ("vendor", cpu.vendor.clone()), ("cores-physical", "${cpu.cores_physical}"), ("cores-logical", "${cpu.cores_logical}"), ("cores-online", "${cpu.cores_online}"), ("freq-base", freq_base), ("freq-max", freq_max), ("temperature", temp_text), ("core-types", cores), ("packages", "${cpu.packages}"), ("numa-nodes", "${cpu.numa_nodes}"), ("code-name", cpu.code_name ?? ""), ("technology", cpu.technology ?? ""), ("march", cpu.march ?? "")]
         return [Row.value(module_key(name, opts), formatted_or(text, "cpu", opts, args))]
     };
     if lower == "gpu" {
+        let cm = (cfg ?? default_config_module("")).clone()
         let gpus = detect_gpus()
         let rows: Vec<Row> = Vec.new()
+        let gpu_temp_opt: Option<f64> = if cm.cpu_temp { detect_gpu_temp() } else { .None }
         for g in gpus {
             let text = gpu_text_value(g.clone())
             let count_text = match g.core_count { .Some(c) => "${c}", .None => "-1" }
-            let temp_text = match g.temperature { .Some(t) => "${t}", .None => "" }
+            let topt = if cm.cpu_temp { gpu_temp_opt } else { g.temperature }
+            let temp_text = match topt { .Some(t) => format_temp_text(t), .None => "" }
+            if cm.cpu_temp && temp_text.len() > 0 && format_override("gpu", opts) is .None {
+                if text.ends_with("]") {
+                    let br = try { text.rfind("[")? } catch { std.NotFound { .. } => text.len() }
+                    if br < text.len() { text = "${text[0..br].trim()} - ${temp_text} ${text[br..text.len()]}" }
+                    else { text = "${text} - ${temp_text}" }
+                } else { text = "${text} - ${temp_text}" }
+            }
             let dtotal = match g.dedicated_total { .Some(v) => fsize(v, opts), .None => "" }
             let dused = match g.dedicated_used { .Some(v) => fsize(v, opts), .None => "" }
             let stotal = match g.shared_total { .Some(v) => fsize(v, opts), .None => "" }
@@ -1017,8 +1076,17 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache, cfg: Option<Co
         return [Row.value(module_key(name, opts), formatted_or(text, "memory", opts, args))]
     };
     if lower == "swap" {
+        let cm = (cfg ?? default_config_module("")).clone()
         let swaps = detect_swap()
         if swaps.len() == 0 { return [] }
+        if cm.swap_separate {
+            let rows: Vec<Row> = Vec.new()
+            for sw in swaps {
+                let val = percent_value_text(sw.used, sw.total, 50, 80, opts)
+                rows.push(Row.value("${module_key(name, opts)} (${sw.name})", val))
+            };
+            return rows
+        };
         let text = swap_text(swaps.clone(), opts)
         let (used, total) = swap_total(swaps)
         let args: Vec<(str, str)> = [("used", fsize(used, opts)), ("total", fsize(total, opts)), ("percentage", percent_percent_arg(used, total, 50, 80, opts))]
@@ -1029,7 +1097,8 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache, cfg: Option<Co
         let disks = detect_disks()
         let rows: Vec<Row> = Vec.new()
         for d in disks {
-            let include = disk_show_default(d)
+            if disk_hide_by_cfg(d.clone(), cm) { continue };
+            let include = disk_show_by_types(d.clone(), cm)
             if cm.disk_folders.len() > 0 {
                 include = false
                 for f in cm.disk_folders {
@@ -1045,10 +1114,11 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache, cfg: Option<Co
     };
     if lower == "localip" {
         let cm = (cfg ?? default_config_module("")).clone()
-        let ips = detect_localips()
+        let ips = if cm.localip_default_route_only { detect_localips() } else { detect_localips_all(cm.localip_all_ips) }
         let rows: Vec<Row> = Vec.new()
         for ip in ips {
             let ipcopy = ip.clone()
+            if cm.localip_name_prefix.len() > 0 && !ipcopy.name.starts_with(cm.localip_name_prefix) { continue }
             if !cm.localip_show_prefix {
                 let v4 = ipcopy.ipv4.clone()
                 let slash = try { v4.find("/")? } catch { std.NotFound { .. } => v4.len() }
@@ -1057,7 +1127,33 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache, cfg: Option<Co
                 let slash6 = try { v6.find("/")? } catch { std.NotFound { .. } => v6.len() }
                 ipcopy.ipv6 = v6[0..slash6].clone()
             };
-            let text = localip_text_value(ipcopy.clone())
+            let text = ""
+            if cm.localip_show_ipv4 { text = ipcopy.ipv4.clone() }
+            if cm.localip_show_ipv6 && ipcopy.ipv6.len() > 0 {
+                if text.len() > 0 { text = "${text} ${ipcopy.ipv6}" } else { text = ipcopy.ipv6.clone() }
+            };
+            if cm.localip_show_mac && ipcopy.mac.len() > 0 {
+                if text.len() > 0 { text = "${text} (${ipcopy.mac})" } else { text = ipcopy.mac.clone() }
+            };
+            if (cm.localip_show_speed && ipcopy.speed > 0) || (cm.localip_show_mtu && ipcopy.mtu > 0) {
+                let sp = ""
+                if cm.localip_show_speed && ipcopy.speed > 0 {
+                    if ipcopy.speed >= 1000000 { sp = "${ipcopy.speed / 1000000} Tbps" }
+                    else if ipcopy.speed >= 1000 { sp = "${ipcopy.speed / 1000} Gbps" }
+                    else { sp = "${ipcopy.speed} Mbps" }
+                };
+                let mtu_text = if cm.localip_show_mtu && ipcopy.mtu > 0 { "${ipcopy.mtu}" } else { "" }
+                let inside = if sp.len() > 0 && mtu_text.len() > 0 { "Speed ${sp} / MTU ${mtu_text}" }
+                    else if sp.len() > 0 { sp }
+                    else { mtu_text };
+                if text.len() > 0 { text = "${text} [${inside}]" } else { text = "[${inside}]" }
+            };
+            if cm.localip_show_flags && ipcopy.flags.len() > 0 {
+                if text.len() > 0 { text = "${text} <${ipcopy.flags}>" } else { text = "<${ipcopy.flags}>".clone() }
+            };
+            if !cm.localip_default_route_only && ipcopy.default_route.len() > 0 {
+                text = "${text} *"
+            };
             if text.len() == 0 { continue }
             let args: Vec<(str, str)> = [("ipv4", ipcopy.ipv4.clone()), ("ipv6", if cm.localip_show_ipv6 { ipcopy.ipv6.clone() } else { "".clone() }), ("mac", ipcopy.mac.clone()), ("ifname", ipcopy.name.clone()), ("is-default-route", ipcopy.default_route.clone()), ("mtu", "${ipcopy.mtu}"), ("speed", if ipcopy.speed > 0 { "${ipcopy.speed} Mbps" } else { "" }), ("flags", "")]
             let key = if has_key_override("localip", opts) || cm.localip_compact { module_key(name, opts) } else { "${module_key(name, opts)} (${ipcopy.name})".clone() }
@@ -1192,7 +1288,15 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache, cfg: Option<Co
         return [Row.value("Date & Time", formatted_or(tstr, "datetime", opts, args))]
     };
     if lower == "dns" {
-        let servers = detect_dns()
+        let cm = (cfg ?? default_config_module("")).clone()
+        let all = detect_dns()
+        let servers: Vec<str> = Vec.new()
+        for sv in all {
+            let is6 = sv.contains(":")
+            if is6 && (cm.dns_show_type == "ipv4") { continue };
+            if !is6 && (cm.dns_show_type == "ipv6") { continue };
+            servers.push(sv.clone())
+        };
         if servers.len() == 0 { return [] }
         let text = std.text.join(servers.clone(), " ")
         let args: Vec<(str, str)> = [("result", text.clone())]
@@ -2095,9 +2199,16 @@ pub fn module_json(name: str, cache: DesktopCache, cfg: Option<ConfigModule>) ->
         return json_outcome(arr)
     };
     if lower == "disk" {
+        let cm = (cfg ?? default_config_module("")).clone()
         let disks = detect_disks()
         let arr = json_arr()
         for d in disks {
+            if disk_hide_by_cfg(d.clone(), cm) { continue };
+            if cm.disk_folders.len() > 0 {
+                let match_folder = false
+                for f in cm.disk_folders { if d.mountpoint == f || (f != "/" && d.mountpoint.starts_with("${f}/")) { match_folder = true } }
+                if !match_folder { continue }
+            };
             let obj = json_obj()
             let bytes = json_obj()
             bytes = bytes.add_u64("free", d.bytes_free)

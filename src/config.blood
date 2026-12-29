@@ -35,6 +35,21 @@ pub struct ConfigModule {
     pub localip_compact: bool
     pub display_compact_type: str
     pub cpu_temp: bool
+    pub swap_separate: bool
+    pub localip_show_ipv4: bool
+    pub localip_show_mac: bool
+    pub localip_show_mtu: bool
+    pub localip_show_speed: bool
+    pub localip_show_flags: bool
+    pub localip_default_route_only: bool
+    pub localip_name_prefix: str
+    pub localip_all_ips: bool
+    pub title_fqdn: bool
+    pub disk_hide_folders: Vec<str>
+    pub disk_hide_given: bool
+    pub disk_show_types: Vec<str>
+    pub disk_show_given: bool
+    pub dns_show_type: str
 }
 
 pub fn default_config_module(name: str) -> ConfigModule {
@@ -73,6 +88,21 @@ pub fn default_config_module(name: str) -> ConfigModule {
         localip_compact: false,
         display_compact_type: "".clone(),
         cpu_temp: false,
+        swap_separate: false,
+        localip_show_ipv4: true,
+        localip_show_mac: false,
+        localip_show_mtu: false,
+        localip_show_speed: false,
+        localip_show_flags: false,
+        localip_default_route_only: true,
+        localip_name_prefix: "".clone(),
+        localip_all_ips: false,
+        title_fqdn: false,
+        disk_hide_folders: [],
+        disk_hide_given: false,
+        disk_show_types: [],
+        disk_show_given: false,
+        dns_show_type: "both".clone(),
     }
 }
 
@@ -229,7 +259,27 @@ pub fn load_config_modules_text(text: str) -> Vec<ConfigModule> needs { std.mem.
             } else if k == "sort" && vk == std.json.Kind.Str {
                 cm.top_sort = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "cpu".clone() })
             } else if k == "showTypes" {
-                parse_show_types_into(v, mut cm)
+                if cm.name == "disk" {
+                    cm.disk_show_given = true
+                    if vk == std.json.Kind.Str {
+                        let fv = try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() }
+                        for part in fv.split(":") { if part.len() > 0 { cm.disk_show_types.push(std.text.ascii_lower_str(part.trim())) } }
+                    } else if vk == std.json.Kind.Array {
+                        let cur = v
+                        loop {
+                            let eo = try { cur.next_elem()? } catch { std.json.Bad { .. } => .None }
+                            if eo is .None { break };
+                            let el = eo ?? cur
+                            let ek = try { el.kind()? } catch { std.json.Bad { .. } => continue }
+                            if ek == std.json.Kind.Str {
+                                let fs = try { el.as_str()? } catch { std.json.Bad { .. } => continue }
+                                cm.disk_show_types.push(std.text.ascii_lower_str(fs))
+                            }
+                        }
+                    }
+                } else {
+                    parse_show_types_into(v, mut cm)
+                }
             } else if k == "processes" && vk == std.json.Kind.Number {
                 cm.top_processes = .Some(try { v.as_u64()? } catch { std.json.Bad { .. } => 5 })
             } else if k == "waitTime" && vk == std.json.Kind.Number {
@@ -242,7 +292,9 @@ pub fn load_config_modules_text(text: str) -> Vec<ConfigModule> needs { std.mem.
             } else if k == "splitGPU" {
                 cm.codec_split_gpu = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
             } else if k == "showType" {
-                if vk == std.json.Kind.Str {
+                if cm.name == "dns" && vk == std.json.Kind.Str {
+                    cm.dns_show_type = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "both".clone() })
+                } else if vk == std.json.Kind.Str {
                     let s = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "both".clone() })
                     if s == "encoder" { cm.codec_show_encoder = true; cm.codec_show_decoder = false }
                     else if s == "decoder" { cm.codec_show_encoder = false; cm.codec_show_decoder = true }
@@ -308,6 +360,62 @@ pub fn load_config_modules_text(text: str) -> Vec<ConfigModule> needs { std.mem.
                 cm.display_compact_type = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() })
             } else if k == "temp" {
                 cm.cpu_temp = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "separate" {
+                cm.swap_separate = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "showIpv4" {
+                cm.localip_show_ipv4 = try { v.as_bool()? } catch { std.json.Bad { .. } => true }
+            } else if k == "showMac" {
+                cm.localip_show_mac = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "showMtu" {
+                cm.localip_show_mtu = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "showSpeed" {
+                cm.localip_show_speed = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "showFlags" {
+                cm.localip_show_flags = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "defaultRouteOnly" {
+                cm.localip_default_route_only = try { v.as_bool()? } catch { std.json.Bad { .. } => true }
+            } else if k == "namePrefix" && vk == std.json.Kind.Str {
+                cm.localip_name_prefix = try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() }
+            } else if k == "showAllIps" {
+                cm.localip_all_ips = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "fqdn" {
+                cm.title_fqdn = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "hideFolders" {
+                cm.disk_hide_given = true
+                if vk == std.json.Kind.Str {
+                    let fv = try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() }
+                    for part in fv.split(":") { if part.len() > 0 { cm.disk_hide_folders.push(part.trim().clone()) } }
+                } else if vk == std.json.Kind.Array {
+                    let cur = v
+                    loop {
+                        let eo = try { cur.next_elem()? } catch { std.json.Bad { .. } => .None }
+                        if eo is .None { break };
+                        let el = eo ?? cur
+                        let ek = try { el.kind()? } catch { std.json.Bad { .. } => continue }
+                        if ek == std.json.Kind.Str {
+                            let fs = try { el.as_str()? } catch { std.json.Bad { .. } => continue }
+                            for part in fs.split(":") { if part.len() > 0 { cm.disk_hide_folders.push(part.trim().clone()) } }
+                        }
+                    }
+                }
+            } else if k == "showTypes" && (cm.name == "disk") {
+                cm.disk_show_given = true
+                if vk == std.json.Kind.Str {
+                    let fv = try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() }
+                    for part in fv.split(":") { if part.len() > 0 { cm.disk_show_types.push(std.text.ascii_lower_str(part.trim())) } }
+                } else if vk == std.json.Kind.Array {
+                    let cur = v
+                    loop {
+                        let eo = try { cur.next_elem()? } catch { std.json.Bad { .. } => .None }
+                        if eo is .None { break };
+                        let el = eo ?? cur
+                        let ek = try { el.kind()? } catch { std.json.Bad { .. } => continue }
+                        if ek == std.json.Kind.Str {
+                            let fs = try { el.as_str()? } catch { std.json.Bad { .. } => continue }
+                            cm.disk_show_types.push(std.text.ascii_lower_str(fs))
+                        }
+                    }
+                }
             }
         };
         if cm.name.len() > 0 { out.push(cm) }

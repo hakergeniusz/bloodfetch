@@ -155,6 +155,25 @@ fn logo_colored_line(lg: Logo, i: u64, opts: Options, pad: u64) -> str {
     pad_colored_line(line, pad)
 }
 
+fn format_ms3(ms: f64) -> str {
+    let scaled = (ms * 1000.0 + 0.5).to_u64()
+    let whole = scaled / 1000
+    let frac = scaled % 1000
+    let frac_s = "${frac}"
+    let pad = if frac_s.len() < 3 { 3 - frac_s.len() } else { 0 }
+    "${whole}.${std.text.repeat("0", pad)}${frac_s}ms"
+}
+
+fn stat_line_text(stat_ms: i64, ms: f64) -> str {
+    let plain = format_ms3(ms)
+    let body = if stat_ms > 0 {
+        let color = if ms <= stat_ms.to_f64() { "32" } else if ms <= 2.0 * stat_ms.to_f64() { "33" } else { "31" }
+        "\x1b[${color}m${plain}\x1b[m"
+    } else { plain.clone() };
+    let offset = plain.len() - 1
+    "\x1b7\x1b[1A\x1b[9999999C\x1b[${offset}D${body}\x1b8"
+}
+
 pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let logo_active = !(logo is .None || !opts.logo)
@@ -169,9 +188,24 @@ pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
             out.push_byte('\n')
             return out.to_str() ?? ""
         };
+        let printed: u64 = 0
+        let st_idx: u64 = 0
+        if opts.show_stat && opts.stat_ms >= 0 {
+            while st_idx < opts.stat_entries.len() && opts.stat_entries[st_idx].0 == 0 {
+                out.push_str(stat_line_text(opts.stat_ms, opts.stat_entries[st_idx].1))
+                st_idx += 1
+            }
+        };
         for row in rows {
             out.push_str(row_line(row, opts, 0))
             out.push_byte('\n')
+            printed += 1
+            if opts.show_stat && opts.stat_ms >= 0 {
+                while st_idx < opts.stat_entries.len() && opts.stat_entries[st_idx].0 <= printed {
+                    out.push_str(stat_line_text(opts.stat_ms, opts.stat_entries[st_idx].1))
+                    st_idx += 1
+                }
+            }
         };
         if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7h") }
         if opts.color && opts.hide_cursor { out.push_str("\x1b[?25h") }
@@ -205,9 +239,18 @@ pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
         };
         for _ in 0..pad_bottom { out.push_byte('\n') }
         if opts.color { out.push_str("\x1b[m") }
+        let printed_t: u64 = 0
+        let st_t: u64 = 0
         for row in rows {
             out.push_str(row_line(row, opts, 0))
             out.push_byte('\n')
+            printed_t += 1
+            if opts.show_stat && opts.stat_ms >= 0 {
+                while st_t < opts.stat_entries.len() && opts.stat_entries[st_t].0 <= printed_t {
+                    out.push_str(stat_line_text(opts.stat_ms, opts.stat_entries[st_t].1))
+                    st_t += 1
+                }
+            }
         };
         if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7h") }
         if opts.color && opts.hide_cursor { out.push_str("\x1b[?25h") }
@@ -218,6 +261,8 @@ pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
         let total_logo_r = pad_top + art_h
         let limited_logo = if opts.logo_print_remaining { total_logo_r } else { rows.len() }
         let total = if rows.len() > limited_logo { rows.len() } else { limited_logo }
+        let printed_r: u64 = 0
+        let st_r: u64 = 0
         for i in 0..total {
             if i < limited_logo {
                 out.push_str("\x1b[9999999C\x1b[${right_offset}D")
@@ -235,6 +280,15 @@ pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
                 out.push_str(row_line(rows[i], opts, 0))
             };
             out.push_byte('\n')
+            if i < rows.len() {
+                printed_r += 1
+                if opts.show_stat && opts.stat_ms >= 0 {
+                    while st_r < opts.stat_entries.len() && opts.stat_entries[st_r].0 <= printed_r {
+                        out.push_str(stat_line_text(opts.stat_ms, opts.stat_entries[st_r].1))
+                        st_r += 1
+                    }
+                }
+            }
         };
         if opts.color { out.push_str("\x1b[m") }
         if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7h") }
@@ -245,6 +299,8 @@ pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
     let margin = left_base + gap
     let limited_logo = if opts.logo_print_remaining { total_logo } else { rows.len() }
     let total = if rows.len() > limited_logo { rows.len() } else { limited_logo }
+    let printed_l: u64 = 0
+    let st_l: u64 = 0
     for i in 0..total {
         if i < limited_logo {
             if i >= pad_top && i < pad_top + art_len {
@@ -273,9 +329,86 @@ pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
             out.push_str(row_line(rows[i], opts, margin))
         };
         out.push_byte('\n')
+        if i < rows.len() {
+            printed_l += 1
+            if opts.show_stat && opts.stat_ms >= 0 {
+                while st_l < opts.stat_entries.len() && opts.stat_entries[st_l].0 <= printed_l {
+                    out.push_str(stat_line_text(opts.stat_ms, opts.stat_entries[st_l].1))
+                    st_l += 1
+                }
+            }
+        }
     };
     if opts.color { out.push_str("\x1b[m") }
     if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7h") }
     if opts.color && opts.hide_cursor { out.push_str("\x1b[?25h") }
+    out.to_str() ?? ""
+}
+
+
+pub fn render_watch_round(rows: Vec<Row>, opts: Options, logo: Option<Logo>, first: bool) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let has_logo = !(logo is .None || !opts.logo)
+    if !has_logo {
+        for row in rows {
+            out.push_str("\x1b[K")
+            out.push_str(row_line(row, opts, 0))
+            out.push_byte('\n')
+        };
+        return out.to_str() ?? ""
+    };
+    let lg = logo ?? Logo { lines: [] }
+    let art_w = logo_width(lg)
+    let gap = opts.logo_padding_right
+    let pad_left = opts.logo_padding_left
+    let pad_top = opts.logo_padding_top
+    let art_len = lg.lines.len()
+    let art_h = if opts.logo_height is .Some(h) { if h + 1 > art_len { h + 1 } else { art_len } } else { art_len }
+    let left_base = if opts.logo_width is .Some(w0) { if w0 > art_w + pad_left { w0 } else { art_w + pad_left } } else { art_w + pad_left }
+    let margin = left_base + gap
+    if !first {
+        for row in rows {
+            out.push_str("\x1b[${margin}C\x1b[K")
+            out.push_str(row_line(row, opts, 0))
+            out.push_byte('\n')
+        };
+        let total_logo = pad_top + art_h
+        if total_logo > rows.len() {
+            for _ in rows.len()..total_logo { out.push_byte('\n') }
+        };
+        return out.to_str() ?? ""
+    };
+    let total_logo = pad_top + art_h
+    let total = if rows.len() > total_logo { rows.len() } else { total_logo }
+    for i in 0..total {
+        if i < total_logo {
+            if i >= pad_top && i < pad_top + art_len {
+                let ai = i - pad_top
+                let line = lg.lines[ai]
+                if opts.color && ai < lg.colored_lines.len() {
+                    out.push_str(logo_colored_line(lg, ai, opts, pad_left))
+                } else {
+                    if pad_left > 0 { out.push_str(std.text.repeat(" ", pad_left)) }
+                    out.push_str(colorize_logo_line(line, opts))
+                };
+                if i < rows.len() {
+                    let lw = display_width(line)
+                    let used_w = pad_left + lw
+                    let pad = if left_base > used_w { left_base - used_w } else { 0 }
+                    if pad > 0 { out.push_str(std.text.repeat(" ", pad)) }
+                    if gap > 0 { out.push_str(std.text.repeat(" ", gap)) }
+                }
+            } else if i < rows.len() {
+                out.push_str(std.text.repeat(" ", margin))
+            }
+        } else if i < rows.len() {
+            out.push_str(std.text.repeat(" ", margin))
+        };
+        if i < rows.len() {
+            out.push_str("\x1b[K")
+            out.push_str(row_line(rows[i], opts, margin))
+        };
+        out.push_byte('\n')
+    };
     out.to_str() ?? ""
 }

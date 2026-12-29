@@ -281,6 +281,7 @@ pub fn print_logos_text() -> str needs { Gio, std.mem.Arena } {
 
 
 fn logo_color_escape(code: str) -> str {
+    if code == "\x01PASS" { return "".clone() }
     if code.len() > 0 && code.byte(0) == 0x1b { return code.clone() }
     "\x1b[${code}m"
 }
@@ -418,11 +419,17 @@ pub fn parse_logo_pipe_lines(art: str) -> Vec<str> {
 }
 
 pub fn parse_logo_colored_lines(art: str, palette: Vec<str>, bright: bool) -> Vec<str> {
+    let seed = if palette.len() > 0 { palette[0].clone() } else { "".clone() }
+    parse_logo_colored_lines_seed(art, palette, bright, seed)
+}
+
+pub fn parse_logo_colored_lines_seed(art: str, palette: Vec<str>, bright: bool, seed_carry: str) -> Vec<str> {
     let colored: Vec<str> = Vec.new()
-    let carry = if palette.len() > 0 { palette[0].clone() } else { "".clone() }
+    let pass_mode = seed_carry == "\x01PASS"
+    let carry = if pass_mode { "".clone() } else { seed_carry.clone() }
     for raw in art.split("\n") {
         if raw.len() == 0 { colored.push("".clone()); continue }
-        let current = carry.clone()
+        let current = if pass_mode { "\x01PASS".clone() } else { carry.clone() }
         let text: std.bytes.Bytes = std.bytes.Bytes.new()
         let segs: Vec<(str, str)> = Vec.new()
         let tail_event = false
@@ -438,7 +445,7 @@ pub fn parse_logo_colored_lines(art: str, palette: Vec<str>, bright: bool) -> Ve
                     text.clear()
                     let slot = (nxt - '1').to_u64()
                     if slot < palette.len() { current = palette[slot].clone() } else { current = "".clone() }
-                    carry = current.clone()
+                    if !pass_mode { carry = current.clone() }
                     tail_event = true
                     i += 2
                     continue
@@ -455,7 +462,7 @@ pub fn parse_logo_colored_lines(art: str, palette: Vec<str>, bright: bool) -> Ve
                     segs.push((text.to_str() ?? "", current.clone()))
                     text.clear()
                     current = esc.clone()
-                    if esc.byte(esc.len() - 1) == 'm' { carry = current.clone() }
+                    if !pass_mode && esc.byte(esc.len() - 1) == 'm' { carry = current.clone() }
                     tail_event = true
                     i = j + 1
                     continue

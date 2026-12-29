@@ -314,6 +314,33 @@ screenfetch.jsonc
     "${text}\n"
 }
 
+fn collect_text_rows(modules: Vec<str>, opts: Options, cache: DesktopCache) -> (Vec<Row>, Options) needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
+    let o = opts.clone()
+    let all_rows: Vec<Row> = Vec.new()
+    let prev_success = false
+    for idx in 0..modules.len() {
+        let name = modules[idx]
+        let mcfg = module_cfg_for(name, o, idx)
+        if mcfg is .Some(cm) {
+            if cm.condition_succeeded is .Some(expect) {
+                if prev_success != expect { continue }
+            }
+        };
+        let eff = module_effective_opts(o, name, mcfg)
+        let timer = std.time.Timer.start()
+        let rows = module_text(name, eff, cache, mcfg)
+        let elapsed_ms = timer.elapsed_ns().to_f64() / 1000000.0
+        prev_success = rows.len() > 0
+        for r in rows {
+            all_rows.push(r.clone())
+        };
+        if o.show_stat && o.stat_ms >= 0 {
+            o.stat_entries.push((all_rows.len(), elapsed_ms))
+        }
+    };
+    (all_rows, o)
+}
+
 pub fn render_json(modules: Vec<str>, opts: Options) -> str needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
     let cache: DesktopCache = if needs_desktop(modules) { prepare_desktop() } else { empty_desktop() }
     let arr = json_arr()
@@ -323,7 +350,10 @@ pub fn render_json(modules: Vec<str>, opts: Options) -> str needs { std.sys.Host
         let ty = json_type_name(name)
         item = item.add_str("type", ty)
         let mcfg = module_cfg_for(name, opts, idx)
-        match module_json(name, cache, mcfg) {
+        let timer = std.time.Timer.start()
+        let outcome = module_json(name, cache, mcfg)
+        let stat_ms = timer.elapsed_ns().to_f64() / 1000000.0
+        match outcome {
             .Unsupported => {
                 item = item.add_str("error", "Unsupported for JSON format")
             },
@@ -333,6 +363,9 @@ pub fn render_json(modules: Vec<str>, opts: Options) -> str needs { std.sys.Host
             .Ok(result) => {
                 item = item.add_arr("result", result)
             },
+        };
+        if opts.show_stat && opts.stat_ms >= 0 {
+            item = item.add_f64("stat", stat_ms)
         };
         arr = arr.add_value(item)
     };
@@ -382,6 +415,10 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
                 opts.structure_given = true
             }
         }
+    };
+    if opts.watch_interval > 0 && (opts.json || opts.gen_config is .Some(_)) {
+        std.sys.Stdio.eprintln("Error: --dynamic-interval cannot be used with --json")
+        return 144u8
     };
     if opts.gen_config is .Some(gpath) {
         if gpath == "-" {
@@ -500,11 +537,55 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
         auto_color(.Auto)
     };
     opts.color = use_color
+    let raw_logo_prefix = "".clone()
     let logo_opt: Option<Logo> = if opts.logo {
-        if opts.logo_type == "file" || opts.logo_type == "file-raw" || opts.logo_type == "data" || opts.logo_type == "data-raw" {
+        if opts.logo_type == "chafa" {
+            let os = detect_os()
+            let lg = logo_for(os.id, os.name)
+            let pal = logo_template_palette(os.id.clone())
+            let payload = logo_template_lookup(os.id.clone())
+            let nl_c = try { payload.find("\n")? } catch { std.NotFound { .. } => payload.len() }
+            let art = if nl_c < payload.len() { payload[nl_c + 1..payload.len()].clone() } else { "".clone() }
+            let cl = parse_logo_colored_lines_seed(art, pal, opts.bright_color, "\x01PASS".clone())
+            let lg2 = lg.clone()
+            if cl.len() > 0 { lg2.colored_lines = cl };
+            .Some(lg2)
+        } else if opts.logo_type == "raw" {
+            let content = read_optional(opts.logo_name)
+            if content.len() > 0 {
+                raw_logo_prefix = "\x1b[2J\x1b[3J\x1b[1;1H${content}"
+                .None
+            } else {
+                let os = detect_os()
+                .Some(logo_for(os.id, os.name))
+            }
+        } else if opts.logo_type == "command-raw" {
+            let (out, rc) = run_command("/bin/sh", "-c", opts.logo_name.clone())
+            if out.len() > 0 && rc != 127 {
+                let trimmed = out.trim().clone()
+                let lines: Vec<str> = Vec.new()
+                for line in trimmed.split("\n") { lines.push(line.clone()) }
+                let colored: Vec<str> = if opts.color {
+                    let cl: Vec<str> = Vec.new()
+                    for line in trimmed.split("\n") {
+                        if line.len() == 0 { cl.push("".clone()) }
+                        else if opts.bright_color { cl.push("\x1b[1m${line}\x1b[m") } else { cl.push("${line}\x1b[m") }
+                    };
+                    cl
+                } else { Vec.new() }
+                .Some(Logo { lines, colored_lines: colored, key_color: "".clone(), title_color: "".clone(), source_name: "".clone(), raw_lines: true })
+            } else {
+                let os = detect_os()
+                .Some(logo_for(os.id, os.name))
+            }
+        } else if opts.logo_type == "file" || opts.logo_type == "file-raw" || opts.logo_type == "data" || opts.logo_type == "data-raw" {
             let content = if opts.logo_type == "file" || opts.logo_type == "file-raw" {
                 read_optional(opts.logo_name)
             } else { opts.logo_name.clone() };
+            if content.len() == 0 {
+                let os = detect_os()
+                .Some(logo_for(os.id, os.name))
+            } else {
             let raw = opts.logo_type == "file-raw" || opts.logo_type == "data-raw"
             let os = detect_os()
             let pal = logo_template_palette(os.id.clone())
@@ -533,11 +614,15 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
                 if hp.len() >= 2 { kc = hp[0].clone(); tc = hp[1].clone() }
             };
             .Some(Logo { lines, colored_lines: colored, key_color: kc, title_color: tc, raw_lines: raw, source_name: "".clone() })
+            }
         } else if opts.logo_name.len() > 0 {
             if opts.logo_small {
-                if try_logo_by_name("${opts.logo_name}_small") is .Some(lg) { .Some(lg) } else { .Some(logo_by_name(opts.logo_name)) }
+                if try_logo_by_name("${opts.logo_name}_small") is .Some(lg) { .Some(lg) }
+                else if try_logo_by_name(opts.logo_name) is .Some(lg) { .Some(lg) }
+                else { let os = detect_os(); .Some(logo_for(os.id, os.name)) }
             } else {
-                .Some(logo_by_name(opts.logo_name))
+                if try_logo_by_name(opts.logo_name) is .Some(lg) { .Some(lg) }
+                else { let os = detect_os(); .Some(logo_for(os.id, os.name)) }
             }
         } else {
             let os = detect_os()
@@ -570,26 +655,38 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
         if opts.color_title is .Some(v) { if v.len() > 0 { title_explicit = true } };
         if !title_explicit && tc.len() > 0 { opts.color_title = .Some(tc.clone()) };
     };
-    let cache: DesktopCache = if needs_desktop(modules) { prepare_desktop() } else { empty_desktop() }
-    let all_rows: Vec<Row> = Vec.new()
-    let prev_success = false
-    for idx in 0..modules.len() {
-        let name = modules[idx]
-        let mcfg = module_cfg_for(name, opts, idx)
-        if mcfg is .Some(cm) {
-            if cm.condition_succeeded is .Some(expect) {
-                if prev_success != expect { continue }
-            }
+    if opts.watch_interval > 0 {
+        watch_install_handlers()
+        let start = ""
+        if opts.color { start = "${start}\x1b[m" }
+        if opts.color && opts.hide_cursor { start = "${start}\x1b[?25l" }
+        if opts.color && opts.disable_linewrap { start = "${start}\x1b[?7l" }
+        start = "${start}\x1b[?1049h\x1b[H"
+        let _ = write_text(start)
+        let first = true
+        while true {
+            let cache_round: DesktopCache = if needs_desktop(modules) { prepare_desktop() } else { empty_desktop() }
+            let round_in = opts.clone()
+            let (all_rows, round_opts) = collect_text_rows(modules, round_in, cache_round)
+            let round_text = render_watch_round(all_rows, round_opts, logo_opt.clone(), first)
+            let _ = write_text(round_text)
+            let _ = write_text("\x1b[J")
+            let stopped = watch_pause(opts.watch_interval)
+            if stopped { break };
+            let _ = write_text("\x1b[H")
+            first = false
         };
-        let eff = module_effective_opts(opts, name, mcfg)
-        let rows = module_text(name, eff, cache, mcfg)
-        prev_success = rows.len() > 0
-        for r in rows {
-            all_rows.push(r.clone())
-        }
+        let cleanup = ""
+        if opts.color && opts.disable_linewrap { cleanup = "${cleanup}\x1b[?7h" }
+        if opts.color && opts.hide_cursor { cleanup = "${cleanup}\x1b[?25h" }
+        cleanup = "${cleanup}\x1b[?1049l"
+        let _ = write_text(cleanup)
+        return 0
     };
-    let text = render_rows(all_rows, opts, logo_opt)
-    write_text(text)
+    let cache: DesktopCache = if needs_desktop(modules) { prepare_desktop() } else { empty_desktop() }
+    let (all_rows, final_opts) = collect_text_rows(modules, opts, cache)
+    let text = render_rows(all_rows, final_opts, logo_opt)
+    write_text("${raw_logo_prefix}${text}")
 }
 
 priv fn write_text(text: str) -> u8 needs { std.sys.Stdio } {

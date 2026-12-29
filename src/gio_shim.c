@@ -1705,3 +1705,60 @@ int bf_display_name(const char *module, const char *lang, char *out, unsigned lo
     }
     return 0;
 }
+
+/* ---- watch loop signal handling and interruptible pause ---- */
+#include <signal.h>
+#include <time.h>
+static volatile sig_atomic_t bf_watch_stop = 0;
+static void bf_watch_sighandler(int sig) { (void)sig; bf_watch_stop = 1; }
+void bf_watch_install_handlers(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = bf_watch_sighandler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+}
+int bf_watch_pause(unsigned int ms) {
+    if (bf_watch_stop) return 1;
+    struct timespec req;
+    req.tv_sec = ms / 1000;
+    req.tv_nsec = (long)(ms % 1000) * 1000000L;
+    while (!bf_watch_stop) {
+        struct timespec rem;
+        if (nanosleep(&req, &rem) == 0) break;
+        req = rem;
+    }
+    return bf_watch_stop ? 1 : 0;
+}
+int bf_watch_stop_requested(void) { return bf_watch_stop ? 1 : 0; }
+
+/* ---- local IPv4 address enumeration via getifaddrs ---- */
+#include <ifaddrs.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <net/if.h>
+int bf_ipv4_list(char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    struct ifaddrs *ifas = NULL;
+    if (getifaddrs(&ifas) != 0 || !ifas) return 0;
+    size_t used = 0;
+    for (struct ifaddrs *ifa = ifas; ifa; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
+        struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
+        char ip[INET_ADDRSTRLEN];
+        if (!inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip))) continue;
+        int prefix = 0;
+        if (ifa->ifa_netmask) {
+            struct sockaddr_in *mask = (struct sockaddr_in *)ifa->ifa_netmask;
+            uint32_t m = ntohl(mask->sin_addr.s_addr);
+            while (m & 0x80000000u) { prefix++; m <<= 1; }
+        }
+        int n = snprintf(out + used, cap - used, "%s\t%s/%d\n", ifa->ifa_name, ip, prefix);
+        if (n > 0 && used + (size_t)n < cap) used += (size_t)n; else break;
+    }
+    freeifaddrs(ifas);
+    return 1;
+}

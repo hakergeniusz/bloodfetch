@@ -30,6 +30,10 @@ pub extern service Gio {
     fn misc_text(name: std.ffi.CStr, out: [u8]) -> i32 = "bf_misc_text"
     fn display_name(mod: std.ffi.CStr, lang: std.ffi.CStr, out: [u8]) -> i32 = "bf_display_name"
     fn read_stdin(out: [u8]) -> i32 = "bf_read_stdin"
+    fn watch_install_handlers() = "bf_watch_install_handlers"
+    fn watch_pause(ms: u32) -> i32 = "bf_watch_pause"
+    fn watch_stop_requested() -> i32 = "bf_watch_stop_requested"
+    fn ipv4_list(out: [u8]) -> i32 = "bf_ipv4_list"
 }
 
 priv fn cstr(s: str) -> std.ffi.CStr needs { std.mem.Arena } {
@@ -337,6 +341,20 @@ pub fn display_name_text(module: str, lang: str) -> str needs { Gio, std.mem.Are
     let cmod = try { std.ffi.CStr.from_str(module)? } catch { std.Malformed { .. } => return "" }
     let clang = try { std.ffi.CStr.from_str(lang)? } catch { std.Malformed { .. } => return "" }
     if Gio.display_name(cmod, clang, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+
+pub fn watch_install_handlers() needs { Gio } { Gio.watch_install_handlers() }
+pub fn watch_pause(ms: u64) -> bool needs { Gio } { Gio.watch_pause(ms.to_u32()) != 0 }
+pub fn watch_stop_requested() -> bool needs { Gio } { Gio.watch_stop_requested() != 0 }
+
+
+pub fn ipv4_list() -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 65536u64]
+    if Gio.ipv4_list(buf) == 0 { return "" }
     let len: u64 = 0
     while len < buf.len() && buf[len] != 0 { len += 1 }
     std.text.from_utf8_slice(buf[0..len]) ?? ""

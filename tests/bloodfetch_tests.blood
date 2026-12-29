@@ -162,15 +162,15 @@ test "structure splitting ignores empty segments" {
 }
 
 test "logo lookup returns all common distro art" {
-    let arch = provide { Gio } { provide { std.mem.Arena } { logo_by_name("arch") } }
+    let arch = provide { Gio } { provide { std.mem.Arena } { try_logo_by_name("arch") } } ?? Logo { lines: [] }
     assert arch.lines.len() == 19
     assert arch.lines[0] == "                  -`"
-    let nix = provide { Gio } { provide { std.mem.Arena } { logo_by_name("nixos") } }
+    let nix = provide { Gio } { provide { std.mem.Arena } { try_logo_by_name("nixos") } } ?? Logo { lines: [] }
     assert nix.lines[0].starts_with("          ▗▄▄▄")
-    let deb = provide { Gio } { provide { std.mem.Arena } { logo_by_name("Debian") } }
+    let deb = provide { Gio } { provide { std.mem.Arena } { try_logo_by_name("Debian") } } ?? Logo { lines: [] }
     assert deb.lines.len() > 10
-    let missing = provide { Gio } { provide { std.mem.Arena } { logo_by_name("does-not-exist") } }
-    assert missing.lines.len() > 0
+    let missing = provide { Gio } { provide { std.mem.Arena } { try_logo_by_name("does-not-exist") } }
+    assert missing is .None
 }
 
 test "json type names map internal names" {
