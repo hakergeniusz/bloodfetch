@@ -1,63 +1,281 @@
 namespace bloodfetch
 
+fn effective_key_color(opts: Options) -> str {
+    if opts.color_keys is .Some(s) {
+        if s.len() > 0 { return s.clone() }
+    };
+    "36".clone()
+}
+
+fn effective_title_color(opts: Options) -> str {
+    if opts.color_title is .Some(s) {
+        if s.len() > 0 { return s.clone() }
+    };
+    "36".clone()
+}
+
+fn effective_output_color(opts: Options) -> str {
+    if opts.color_output is .Some(s) { return s.clone() }
+    "".clone()
+}
+
+fn effective_sep_color(opts: Options) -> str {
+    if opts.color_separator is .Some(s) { return s.clone() }
+    "".clone()
+}
+
+pub fn title_styled(t: TitleData, opts: Options) -> str {
+    if !opts.color { return title_text(t) }
+    let color = effective_title_color(opts)
+    let user = t.user_name.clone()
+    let host = t.host_name.clone()
+    let prefix = if opts.bright_color { "\x1b[1m" } else { "" }
+    let cseq = if color.len() > 0 { "\x1b[${color}m" } else { "" }
+    let u = "${prefix}${cseq}${user}\x1b[m"
+    let h = "${prefix}${cseq}${host}\x1b[m"
+    "${u}@${h}"
+}
+
+fn key_suffix_digit(kt: str) -> str {
+    if kt.len() > 5 { return kt[5..kt.len()].trim().clone() }
+    "0".clone()
+}
+
+pub fn key_prefix(row: Row, opts: Options, logo_width: u64) -> str {
+    let out = ""
+    if row.key is .None {
+        if opts.color {
+            out = "${out}\x1b[m"
+            let oc = effective_output_color(opts)
+            if oc.len() > 0 { out = "${out}\x1b[${oc}m" }
+        }
+        return out
+    };
+    let key = row.key ?? ""
+    if opts.key_type != "none" {
+        for _ in 0..opts.key_padding_left { out = "${out} " }
+        if opts.color {
+            out = "${out}\x1b[m"
+            if opts.bright_color { out = "${out}\x1b[1m" }
+            let kc = effective_key_color(opts)
+            if kc.len() > 0 { out = "${out}\x1b[${kc}m" }
+        };
+        let show_str = opts.key_type != "icon"
+        let show_icon = opts.key_type == "icon" || opts.key_type.starts_with("both")
+        if show_icon {
+            let ic = icon_for_key(key)
+            out = "${out}${ic}"
+        };
+        if show_str {
+            if show_icon {
+                let spaces: u64 = if opts.key_type == "both" { 1 } else if opts.key_type.starts_with("both-") { parse_u64_extra(key_suffix_digit(opts.key_type)) } else { 0 }
+                out = "${out}${std.text.repeat(" ", spaces)}"
+            };
+            out = "${out}${key}"
+        };
+        if opts.color {
+            out = "${out}\x1b[m"
+            let sc = effective_sep_color(opts)
+            if sc.len() > 0 { out = "${out}\x1b[${sc}m" }
+        };
+        out = "${out}${opts.key_value_separator}"
+        if opts.color {
+            let sc2 = effective_sep_color(opts)
+            if sc2.len() > 0 { out = "${out}\x1b[m" }
+        };
+        if opts.key_width > 0 {
+            out = "${out}\x1b[${opts.key_width + logo_width}G"
+        }
+    };
+    if opts.color {
+        out = "${out}\x1b[m"
+        let oc = effective_output_color(opts)
+        if oc.len() > 0 { out = "${out}\x1b[${oc}m" }
+    };
+    out
+}
+
 pub fn row_content(row: Row, opts: Options) -> str {
+    row_line(row, opts, 0)
+}
+
+fn row_line(row: Row, opts: Options, logo_width: u64) -> str {
     match row.kind {
-        .Title => row.value.clone(),
+        .Title => {
+            let p = key_prefix(row, opts, logo_width)
+            "${p}${row.value}"
+        },
         .Separator => row.value.clone(),
         .Raw => row.value.clone(),
-        .Error => row.value.clone(),
+        .Error => {
+            let p = key_prefix(row, opts, logo_width)
+            if opts.color { "${p}\x1b[1;31m${row.value}\x1b[m" } else { "${p}${row.value}" }
+        },
         .Value => {
-            let key = row.key ?? ""
-            if opts.color {
-                return "\x1b[m\x1b[1m\x1b[36m${key}\x1b[m${opts.key_value_separator}\x1b[m${row.value}"
-            };
-            "${key}${opts.key_value_separator}${row.value}"
+            let p = key_prefix(row, opts, logo_width)
+            "${p}${row.value}"
         },
     }
 }
 
+fn colorize_logo_line(line: str, opts: Options) -> str {
+    if !opts.color { return line.clone() }
+    let kc = effective_key_color(opts)
+    let prefix = if opts.bright_color { "\x1b[1m" } else { "" }
+    let cseq = if kc.len() > 0 { "\x1b[${kc}m" } else { "" }
+    "${prefix}${cseq}${line}\x1b[m"
+}
+
+fn pad_colored_line(line: str, pad: u64) -> str {
+    if pad == 0 { return line.clone() }
+    // consume two leading ANSI SGR sequences (bold + carry color), insert spaces
+    let i: u64 = 0
+    let n: u64 = 0
+    while i < line.len() && n < 2 {
+        if line.byte(i) == 0x1b && i + 1 < line.len() && line.byte(i + 1) == '[' {
+            i += 2
+            while i < line.len() && line.byte(i) != 'm' { i += 1 }
+            if i < line.len() { i += 1 }
+            n += 1
+        } else {
+            break
+        }
+    };
+    "${line[0..i]}${std.text.repeat(" ", pad)}${line[i..line.len()]}"
+}
+
+fn logo_colored_line(lg: Logo, i: u64, opts: Options, pad: u64) -> str {
+    let raw = lg.colored_lines[i]
+    let line = if !opts.bright_color {
+        let r = raw.clone()
+        if r.starts_with("\x1b[1m") { r[4..r.len()].clone() } else { r }
+    } else {
+        raw
+    };
+    pad_colored_line(line, pad)
+}
+
 pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
-    if opts.color {
-        out.push_str("\x1b[m")
-    };
+    let logo_active = !(logo is .None || !opts.logo)
+    let top_mode = logo_active && opts.logo_position == "top"
+    if opts.color && !top_mode { out.push_str("\x1b[m") }
+    if opts.color && opts.hide_cursor { out.push_str("\x1b[?25l") }
+    if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7l") }
     if logo is .None || !opts.logo {
-        if rows.len() == 0 { return "\n" }
+        if rows.len() == 0 {
+            if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7h") }
+            if opts.color && opts.hide_cursor { out.push_str("\x1b[?25h") }
+            out.push_byte('\n')
+            return out.to_str() ?? ""
+        };
         for row in rows {
-            out.push_str(row_content(row, opts))
+            out.push_str(row_line(row, opts, 0))
             out.push_byte('\n')
         };
+        if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7h") }
+        if opts.color && opts.hide_cursor { out.push_str("\x1b[?25h") }
         return out.to_str() ?? ""
     };
     let lg = logo ?? Logo { lines: [] }
-    let width = logo_width(lg)
-    let margin = width + 4
-    let total = if rows.len() > lg.lines.len() { rows.len() } else { lg.lines.len() }
+    let art_w = logo_width(lg)
+    let gap = opts.logo_padding_right
+    let pad_left = opts.logo_padding_left
+    let pad_top = opts.logo_padding_top
+    let pad_bottom = opts.logo_padding_bottom
+    let art_len = lg.lines.len()
+    let art_h = if opts.logo_height is .Some(h) {
+        if h + 1 > art_len { h + 1 } else { art_len }
+    } else { art_len }
+    let right_base = if opts.logo_width is .Some(w0) { if w0 > art_w { w0 } else { art_w } } else { art_w }
+    let left_base = if opts.logo_width is .Some(w0) { if w0 > art_w + pad_left { w0 } else { art_w + pad_left } } else { art_w + pad_left }
+    let position = opts.logo_position.clone()
+    if position == "top" {
+        for _ in 0..pad_top { out.push_byte('\n') }
+        for i in 0..art_h {
+            if i < art_len {
+                if opts.color && i < lg.colored_lines.len() {
+                    out.push_str(logo_colored_line(lg, i, opts, pad_left))
+                } else {
+                    if pad_left > 0 { out.push_str(std.text.repeat(" ", pad_left)) }
+                    out.push_str(colorize_logo_line(lg.lines[i], opts))
+                }
+            };
+            out.push_byte('\n')
+        };
+        for _ in 0..pad_bottom { out.push_byte('\n') }
+        if opts.color { out.push_str("\x1b[m") }
+        for row in rows {
+            out.push_str(row_line(row, opts, 0))
+            out.push_byte('\n')
+        };
+        if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7h") }
+        if opts.color && opts.hide_cursor { out.push_str("\x1b[?25h") }
+        return out.to_str() ?? ""
+    };
+    if position == "right" {
+        let right_offset = right_base + gap - 1
+        let total_logo_r = pad_top + art_h
+        let limited_logo = if opts.logo_print_remaining { total_logo_r } else { rows.len() }
+        let total = if rows.len() > limited_logo { rows.len() } else { limited_logo }
+        for i in 0..total {
+            if i < limited_logo {
+                out.push_str("\x1b[9999999C\x1b[${right_offset}D")
+                if i >= pad_top && i < pad_top + art_len {
+                    let ai = i - pad_top
+                    if opts.color && ai < lg.colored_lines.len() {
+                        out.push_str(logo_colored_line(lg, ai, opts, 0))
+                    } else {
+                        out.push_str(colorize_logo_line(lg.lines[ai], opts))
+                    }
+                };
+                if i < rows.len() { out.push_str("\x1b[G") }
+            };
+            if i < rows.len() {
+                out.push_str(row_line(rows[i], opts, 0))
+            };
+            out.push_byte('\n')
+        };
+        if opts.color { out.push_str("\x1b[m") }
+        if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7h") }
+        if opts.color && opts.hide_cursor { out.push_str("\x1b[?25h") }
+        return out.to_str() ?? ""
+    };
+    let total_logo = pad_top + art_h
+    let margin = left_base + gap
+    let limited_logo = if opts.logo_print_remaining { total_logo } else { rows.len() }
+    let total = if rows.len() > limited_logo { rows.len() } else { limited_logo }
     for i in 0..total {
-        if i < lg.lines.len() {
-            let line = lg.lines[i]
-            if opts.color {
-                out.push_str("\x1b[1m\x1b[36m")
-            };
-            out.push_str(line)
-            if opts.color {
-                out.push_str("\x1b[m")
-            };
-            if i < rows.len() {
-                let lw = display_width(line)
-                let pad = if width > lw { width - lw } else { 0 }
-                if pad > 0 { out.push_str(std.text.repeat(" ", pad)) }
-                out.push_str("    ")
-            }
-        } else {
-            if i < rows.len() {
+        if i < limited_logo {
+            if i >= pad_top && i < pad_top + art_len {
+                let ai = i - pad_top
+                let line = lg.lines[ai]
+                if opts.color && ai < lg.colored_lines.len() {
+                    out.push_str(logo_colored_line(lg, ai, opts, pad_left))
+                } else {
+                    if pad_left > 0 { out.push_str(std.text.repeat(" ", pad_left)) }
+                    out.push_str(colorize_logo_line(line, opts))
+                };
+                if i < rows.len() {
+                    let lw = display_width(line)
+                    let used_w = pad_left + lw
+                    let pad = if left_base > used_w { left_base - used_w } else { 0 }
+                    if pad > 0 { out.push_str(std.text.repeat(" ", pad)) }
+                    if gap > 0 { out.push_str(std.text.repeat(" ", gap)) }
+                }
+            } else if i < rows.len() {
                 out.push_str(std.text.repeat(" ", margin))
             }
+        } else if i < rows.len() {
+            out.push_str(std.text.repeat(" ", margin))
         };
         if i < rows.len() {
-            out.push_str(row_content(rows[i], opts))
+            out.push_str(row_line(rows[i], opts, margin))
         };
         out.push_byte('\n')
     };
+    if opts.color { out.push_str("\x1b[m") }
+    if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7h") }
+    if opts.color && opts.hide_cursor { out.push_str("\x1b[?25h") }
     out.to_str() ?? ""
 }

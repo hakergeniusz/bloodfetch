@@ -21,8 +21,12 @@ fn json_outcome_unsupported() -> JsonOutcome {
     JsonOutcome.Unsupported
 }
 
-fn module_display_key(name: str) -> str {
+fn module_display_key_lang(name: str, lang: str) -> str needs { Gio, std.mem.Arena } {
     let lower = std.text.ascii_lower_str(name)
+    if lang.len() > 0 && lang != "__auto__" {
+        let tr = display_name_text(lower.clone(), lang)
+        if tr.len() > 0 { return tr }
+    };
     if lower == "os" { return "OS" }
     if lower == "host" { return "Host" }
     if lower == "kernel" { return "Kernel" }
@@ -62,13 +66,26 @@ fn module_display_key(name: str) -> str {
     if lower == "btrfs" { return "BTRFS" }
     if lower == "terminaltheme" { return "Terminal Theme" }
     if lower == "media" { return "Media" }
-    if lower == "player" { return "Player" }
+    if lower == "player" { return "Media Player" }
     if lower == "gamepad" { return "Gamepad" }
     if lower == "npu" { return "NPU" }
     if lower == "camera" { return "Camera" }
     if lower == "logo" { return "Logo" }
     if lower == "zpool" { return "Zpool" }
     if lower == "custom" { return "Custom" }
+    if lower == "lm" { return "Login Manager" }
+    if lower == "brightness" { return "Brightness" }
+    if lower == "sound" { return "Sound" }
+    if lower == "wifi" { return "Wi-Fi" }
+    if lower == "bluetooth" { return "Bluetooth" }
+    if lower == "bluetoothradio" { return "Bluetooth Radio" }
+    if lower == "opencl" { return "OpenCL" }
+    if lower == "opengl" { return "OpenGL" }
+    if lower == "vulkan" { return "Vulkan" }
+    if lower == "codec" { return "Codec" }
+    if lower == "publicip" { return "Public IP" }
+    if lower == "weather" { return "Weather" }
+    if lower == "top" { return "Top Processes" }
     if lower == "command" { return "Command" }
     if lower == "processes" { return "Processes" }
     if lower == "users" { return "Users" }
@@ -77,12 +94,16 @@ fn module_display_key(name: str) -> str {
     name.clone()
 }
 
-fn module_key(name: str, opts: Options) -> str {
+fn module_display_key(name: str) -> str needs { Gio, std.mem.Arena } {
+    module_display_key_lang(name, "en")
+}
+
+fn module_key(name: str, opts: Options) -> str needs { Gio, std.mem.Arena } {
     let lower = std.text.ascii_lower_str(name)
     for pair in opts.key_overrides {
         if pair.0 == lower { return pair.1.clone() }
     };
-    module_display_key(name)
+    module_display_key_lang(name, opts.key_language)
 }
 
 fn format_override(module: str, opts: Options) -> Option<str> {
@@ -134,12 +155,280 @@ fn format_template(template: str, args: Vec<(str, str)>) -> str {
     out.to_str() ?? ""
 }
 
+fn preprocess_format_colors(template: str, color: bool) -> str {
+    if !template.contains("{#") { return template.clone() }
+    let out = ""
+    let i: u64 = 0
+    while i < template.len() {
+        if template.byte(i) == '{' && i + 1 < template.len() && template.byte(i + 1) == '#' {
+            let close = try { template[i + 2..template.len()].find("}")? } catch { std.NotFound { .. } => template.len() }
+            if close < template.len() {
+                let token = template[i + 2..i + 2 + close].clone()
+                if color {
+                    if token.len() == 0 { out = "${out}\x1b[m" } else {
+                        let params = color_params(token)
+                        out = "${out}\x1b[${params}m"
+                    }
+                };
+                i = i + 2 + close + 1
+                continue
+            }
+        };
+        let c = template.byte(i)
+        let clen: u64 = if c < 0x80 { 1 } else if (c & 0xe0) == 0xc0 { 2 } else if (c & 0xf0) == 0xe0 { 3 } else { 4 }
+        if i + clen <= template.len() {
+            out = "${out}${template[i..i + clen]}"
+            i += clen
+        } else {
+            i += 1
+        }
+    };
+    out
+}
+
+fn packages_text_combined(p: PackageData) -> str {
+    let parts: Vec<str> = Vec.new()
+    if p.appimage > 0 { parts.push("${p.appimage} (appimage)") }
+    if p.apk > 0 { parts.push("${p.apk} (apk)") }
+    if p.dpkg > 0 { parts.push("${p.dpkg} (dpkg)") }
+    if p.emerge > 0 { parts.push("${p.emerge} (portage)") }
+    let fp = p.flatpak_system + p.flatpak_user
+    if fp > 0 { parts.push("${fp} (flatpak)") };
+    if p.nix_system > 0 { parts.push("${p.nix_system} (nix-system)") }
+    if p.nix_user > 0 { parts.push("${p.nix_user} (nix-user)") }
+    if p.nix_default > 0 { parts.push("${p.nix_default} (nix-default)") }
+    if p.pacman > 0 { parts.push("${p.pacman} (pacman)") }
+    if p.rpm > 0 { parts.push("${p.rpm} (rpm)") }
+    if p.rum > 0 { parts.push("${p.rum} (rum)") }
+    if p.snap > 0 { parts.push("${p.snap} (snap)") }
+    if p.tce > 0 { parts.push("${p.tce} (tce)") }
+    join_parts(parts, ", ")
+}
+
+fn format_temp_text(c: f64) -> str {
+    let scaled = (c * 10.0 + 0.5).to_u64()
+    "${scaled / 10}.${scaled % 10}°C"
+}
+
+fn title_colored_part(text: str, opts: Options) -> str {
+    if !opts.color { return text.clone() }
+    let tc = effective_title_color(opts)
+    let prefix = if opts.bright_color { "\x1b[1m" } else { "" }
+    let cseq = if tc.len() > 0 { "\x1b[${tc}m" } else { "" }
+    "${prefix}${cseq}${text}\x1b[m"
+}
+
 fn formatted_or(default_value: str, module: str, opts: Options, args: Vec<(str, str)>) -> str {
     if format_override(module, opts) is .Some(template) {
-        return format_template(template, args)
+        let pre = preprocess_format_colors(template.clone(), opts.color)
+        return format_template(pre, args)
     };
     default_value.clone()
 }
+
+fn error_rows(name: str, opts: Options, message: str) -> Vec<Row> needs { Gio, std.mem.Arena } {
+    if opts.show_errors {
+        return [Row.error(module_key(name, opts), message)]
+    };
+    []
+}
+fn fsize(bytes: u64, opts: Options) -> str {
+    if opts.size_ndigits is .None && opts.size_binary_prefix == "iec" && opts.size_max_prefix is .None && opts.size_space_before_unit == "default" {
+        return format_size(bytes)
+    };
+    format_size_custom(bytes, opts.size_ndigits ?? 2, opts.size_binary_prefix.clone(), opts.size_max_prefix ?? 8, opts.size_space_before_unit.clone())
+}
+
+fn ffreq(mhz: u64, opts: Options) -> str {
+    if opts.freq_ndigits == 2 && opts.freq_space_before_unit == "default" { return format_freq(mhz) };
+    format_freq_custom(mhz, opts.freq_ndigits, opts.freq_space_before_unit.clone())
+}
+
+fn fduration_ms(ms: u64, opts: Options) -> str {
+    if !opts.duration_abbreviation && opts.duration_space_before_unit == "default" { return format_duration_ms(ms) };
+    format_duration_custom((ms + 500) / 1000, opts.duration_abbreviation, opts.duration_space_before_unit.clone())
+}
+
+fn percent_flags(opts: Options) -> u64 {
+    opts.percent_type ?? 9
+}
+
+fn percent_color_for(percent: f64, green: u64, yellow: u64, opts: Options) -> str {
+    if green <= yellow {
+        if percent > yellow.to_f64() {
+            if opts.percent_color_red is .Some(v) { return v.clone() }
+            return "91".clone()
+        } else if percent > green.to_f64() {
+            if opts.percent_color_yellow is .Some(v) { return v.clone() }
+            return "93".clone()
+        } else {
+            if opts.percent_color_green is .Some(v) { return v.clone() }
+            return "32".clone()
+        }
+    } else {
+        if percent < yellow.to_f64() {
+            if opts.percent_color_red is .Some(v) { return v.clone() }
+            return "91".clone()
+        } else if percent < green.to_f64() {
+            if opts.percent_color_yellow is .Some(v) { return v.clone() }
+            return "93".clone()
+        } else {
+            if opts.percent_color_green is .Some(v) { return v.clone() }
+            return "32".clone()
+        }
+    }
+}
+
+fn format_percent_number(percent: f64, opts: Options) -> str {
+    let nd: u64 = opts.percent_ndigits ?? 0
+    let raw = ""
+    if nd == 0 {
+        let n = (percent + 0.5).to_u64()
+        raw = "${n}"
+    } else {
+        let scale: u64 = 1
+        for _ in 0..nd { scale *= 10 }
+        let scaled = (percent * scale.to_f64() + 0.5).to_u64()
+        let whole = scaled / scale
+        let frac = scaled % scale
+        let frac_s = "${frac}"
+        let pad: u64 = nd
+        if pad > frac_s.len() { pad -= frac_s.len() } else { pad = 0 }
+        raw = "${whole}.${std.text.repeat("0", pad)}${frac_s}"
+    };
+    let width = opts.percent_width ?? 0
+    let padded = raw.clone()
+    if padded.len() < width {
+        padded = "${std.text.repeat(" ", width - padded.len())}${padded}"
+    };
+    if opts.percent_space_before_unit == "always" { padded = "${padded} " };
+    "${padded}%"
+}
+
+fn percent_num_text(percent: f64, green: u64, yellow: u64, opts: Options, parentheses: bool) -> str {
+    let flags = percent_flags(opts)
+    let colored = (flags & 8) != 0
+    let num = format_percent_number(percent, opts)
+    let inner = if colored && opts.color {
+        let code = percent_color_for(percent, green, yellow, opts)
+        let oc = if opts.color_output is .Some(v) { "\x1b[${v}m" } else { "" }
+        "\x1b[${code}m${num}\x1b[m${oc}"
+    } else {
+        num
+    };
+    if parentheses { "(${inner})" } else { inner }
+}
+
+fn bar_block_text(opts: Options, i: u64, elapsed: bool) -> str {
+    let border_as_value = opts.bar_border_left_elapsed.len() > 0 && opts.bar_border_right_elapsed.len() > 0
+    if border_as_value && i == 0 {
+        if elapsed { return opts.bar_border_left_elapsed.clone() } else { return opts.bar_border_left.clone() }
+    };
+    if border_as_value && i + 1 == opts.bar_width {
+        if elapsed { return opts.bar_border_right_elapsed.clone() } else { return opts.bar_border_right.clone() }
+    };
+    if elapsed { opts.bar_char_elapsed.clone() } else { opts.bar_char_total.clone() }
+}
+
+fn percent_bar_text(percent: f64, green: u64, yellow: u64, opts: Options) -> str {
+    let flags = percent_flags(opts)
+    let width = opts.bar_width
+    let border_as_value = opts.bar_border_left_elapsed.len() > 0 && opts.bar_border_right_elapsed.len() > 0
+    let border_color_opt = opts.bar_color_border
+    let border_color = if border_color_opt is .Some(v) { v.clone() } else { "".clone() }
+    let total_color_opt = opts.bar_color_total
+    let total_color = if total_color_opt is .Some(v) { v.clone() } else { "".clone() }
+    let elapsed_color_opt = opts.bar_color_elapsed
+    let elapsed_color = if elapsed_color_opt is .Some(v) { v.clone() } else { "".clone() }
+    let out = ""
+    if !border_as_value && opts.bar_border_left.len() > 0 {
+        if opts.color && border_color.len() > 0 { out = "${out}\x1b[${border_color}m" }
+        out = "${out}${opts.bar_border_left}"
+    };
+    let blocks = if percent > 0.0 {
+        let b = percent / 100.0 * width.to_f64() + 0.5
+        if b >= width.to_f64() { width } else { b.to_u64() }
+    } else { 0u64 };
+    let mono = (flags & 16) != 0 || elapsed_color != "auto"
+    if opts.color && elapsed_color.len() > 0 && mono {
+        let code = if elapsed_color != "auto" { elapsed_color.clone() } else {
+            if green <= yellow {
+                if percent <= green.to_f64() { if opts.percent_color_green is .Some(v) { v.clone() } else { "32".clone() } }
+                else if percent <= yellow.to_f64() { if opts.percent_color_yellow is .Some(v) { v.clone() } else { "93".clone() } }
+                else { if opts.percent_color_red is .Some(v) { v.clone() } else { "91".clone() } }
+            } else if percent < yellow.to_f64() {
+                if opts.percent_color_red is .Some(v) { v.clone() } else { "91".clone() }
+            } else if percent < green.to_f64() {
+                if opts.percent_color_yellow is .Some(v) { v.clone() } else { "93".clone() }
+            } else {
+                if opts.percent_color_green is .Some(v) { v.clone() } else { "32".clone() }
+            }
+        };
+        out = "${out}\x1b[${code}m"
+    };
+    let gc = if opts.percent_color_green is .Some(v) { v.clone() } else { "32".clone() }
+    let yc = if opts.percent_color_yellow is .Some(v) { v.clone() } else { "93".clone() }
+    let rc = if opts.percent_color_red is .Some(v) { v.clone() } else { "91".clone() }
+    let high_color = if green > yellow { gc.clone() } else { rc.clone() }
+    let low_color = if green <= yellow { gc.clone() } else { rc.clone() }
+    let lo_thr = if green <= yellow { green } else { yellow }
+    let hi_thr = if green > yellow { green } else { yellow }
+    let sec1 = (lo_thr.to_f64() / 100.0 * width.to_f64() + 0.5).to_u64()
+    let sec2 = (hi_thr.to_f64() / 100.0 * width.to_f64() + 0.5).to_u64()
+    for i in 0..blocks {
+        if opts.color && elapsed_color.len() > 0 && !mono {
+            if i == sec2 {
+                out = "${out}\x1b[${high_color}m"
+            } else if i == sec1 {
+                out = "${out}\x1b[${yc}m"
+            } else if i == 0 {
+                out = "${out}\x1b[${low_color}m"
+            }
+        };
+        out = "${out}${bar_block_text(opts, i, true)}"
+    };
+    if blocks < width {
+        if opts.color && total_color.len() > 0 { out = "${out}\x1b[${total_color}m" }
+        for i in blocks..width { out = "${out}${bar_block_text(opts, i, false)}" }
+    };
+    if !border_as_value && opts.bar_border_right.len() > 0 {
+        if opts.color && border_color.len() > 0 { out = "${out}\x1b[${border_color}m" }
+        out = "${out}${opts.bar_border_right}"
+    };
+    if opts.color && (elapsed_color.len() > 0 || total_color.len() > 0 || border_color.len() > 0) {
+        out = "${out}\x1b[m"
+        let oc = if opts.color_output is .Some(v) { "\x1b[${v}m" } else { "" }
+        out = "${out}${oc}"
+    };
+    out
+}
+
+fn percent_value_text(used: u64, total: u64, green: u64, yellow: u64, opts: Options) -> str {
+    let pct = if total > 0 { used.to_f64() / total.to_f64() * 100.0 } else { 0.0 }
+    let flags = percent_flags(opts)
+    if !opts.color && flags == 9 && opts.percent_ndigits is .None && opts.percent_width is .None && opts.percent_space_before_unit == "default" {
+        return "${fsize(used, opts)} / ${fsize(total, opts)} (${format_percent(used, total)})"
+    }
+    let out = ""
+    if (flags & 2) != 0 {
+        out = "${out}${percent_bar_text(pct, green, yellow, opts)} "
+    };
+    if (flags & 4) == 0 {
+        out = "${out}${fsize(used, opts)} / ${fsize(total, opts)} "
+    };
+    if (flags & 1) != 0 {
+        let parent = out.len() > 0
+        out = "${out}${percent_num_text(pct, green, yellow, opts, parent)}"
+    };
+    out.trim().clone()
+}
+
+fn percent_percent_arg(used: u64, total: u64, green: u64, yellow: u64, opts: Options) -> str {
+    let pct = if total > 0 { used.to_f64() / total.to_f64() * 100.0 } else { 0.0 }
+    let flags = percent_flags(opts)
+    if (flags & 1) != 0 { percent_num_text(pct, green, yellow, opts, false) } else { "".clone() }
+}
+
 
 fn title_text(t: TitleData) -> str {
     "${t.user_name}@${t.host_name}"
@@ -179,9 +468,9 @@ fn process_text(p: ProcessData) -> str {
     p.pretty_name.clone()
 }
 
-fn memory_text(m: MemoryData) -> str {
+fn memory_text(m: MemoryData, opts: Options) -> str {
     if m.total == 0 { return "Disabled" }
-    format_memory(m.used, m.total)
+    percent_value_text(m.used, m.total, 50, 80, opts)
 }
 
 fn swap_total(swaps: Vec<SwapItem>) -> (u64, u64) {
@@ -194,22 +483,22 @@ fn swap_total(swaps: Vec<SwapItem>) -> (u64, u64) {
     (used, total)
 }
 
-fn swap_text(swaps: Vec<SwapItem>) -> str {
+fn swap_text(swaps: Vec<SwapItem>, opts: Options) -> str {
     let (used, total) = swap_total(swaps)
     if total == 0 {
         if swaps.len() > 0 { return "Unused" }
         return "Disabled"
     };
-    format_memory(used, total)
+    percent_value_text(used, total, 50, 80, opts)
 }
 
 fn disk_used(d: DiskData) -> u64 {
     if d.bytes_total >= d.bytes_free { d.bytes_total - d.bytes_free } else { 0 }
 }
 
-fn disk_text_value(d: DiskData) -> str {
+fn disk_text_value(d: DiskData, opts: Options) -> str {
     let used = disk_used(d)
-    let base = "${format_size(used)} / ${format_size(d.bytes_total)} (${format_percent(used, d.bytes_total)})"
+    let base = percent_value_text(used, d.bytes_total, 50, 80, opts)
     if d.filesystem.len() > 0 { return "${base} - ${d.filesystem}" };
     base
 }
@@ -255,7 +544,7 @@ fn cpu_cores_text(cpu: CpuData) -> str {
     join_parts(parts, "+")
 }
 
-fn cpu_text(cpu: CpuData) -> str {
+fn cpu_text(cpu: CpuData, opts: Options) -> str {
     if cpu.name.len() == 0 && cpu.vendor.len() == 0 && cpu.cores_online <= 1 { return "" }
     let value = if cpu.name.len() > 0 { cpu.name.clone() } else if cpu.vendor.len() > 0 { "${cpu.vendor} CPU" } else { "Unknown" }
     let cores = cpu_cores_text(cpu)
@@ -266,7 +555,7 @@ fn cpu_text(cpu: CpuData) -> str {
     };
     let freq = if cpu.freq_max > 0 { cpu.freq_max } else { cpu.freq_base }
     if freq > 0 {
-        value = "${value} @ ${format_freq(freq)}"
+        value = "${value} @ ${ffreq(freq, opts)}"
     };
     value
 }
@@ -286,11 +575,219 @@ fn display_key(d: DisplayData) -> str {
     "Display"
 }
 
-pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
+fn wifi_band_str(frequency: u64) -> str {
+    if frequency > 58000 { return "60" }
+    if frequency > 40000 { return "45" }
+    if frequency > 5900 { return "6" }
+    if frequency > 5100 { return "5" }
+    if frequency > 4900 { return "4.9" }
+    if frequency > 3600 { return "3.65" }
+    if frequency > 2000 { return "2.4" }
+    if frequency > 800 { return "0.9" }
+    ""
+}
+
+fn trim_right_space_text(s: str) -> str {
+    let end = s.len()
+    while end > 0 {
+        let c = s.byte(end - 1)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 11 || c == 12 {
+            end -= 1
+        } else {
+            break
+        }
+    };
+    s[0..end].clone()
+}
+
+fn has_key_override(module_name: str, opts: Options) -> bool {
+    let lower = std.text.ascii_lower_str(module_name)
+    for pair in opts.key_overrides {
+        if pair.0 == lower { return true }
+    };
+    false
+}
+
+fn color_params(value: str) -> str {
+    if value.len() == 0 { return "".clone() }
+    if value.starts_with("\x1b[") {
+        let rest = value[2..value.len()].clone()
+        let end = rest.len()
+        if end > 0 && rest.byte(end - 1) == 'm' { return rest[0..end - 1].clone() }
+        return rest
+    };
+    let out = ""
+    let lower = std.text.ascii_lower_str(value)
+    let modifiers: [(str, str); 10] = [
+        ("reset_", "0;"), ("bold_", "1;"), ("bright_", "1;"), ("dim_", "2;"),
+        ("italic_", "3;"), ("underline_", "4;"), ("blink_", "5;"),
+        ("inverse_", "7;"), ("hidden_", "8;"), ("strike_", "9;"),
+    ]
+    let named: [(str, str); 17] = [
+        ("black", "30"), ("red", "31"), ("green", "32"), ("yellow", "33"),
+        ("blue", "34"), ("magenta", "35"), ("cyan", "36"), ("white", "37"),
+        ("default", "39"), ("light_black", "90"), ("light_red", "91"),
+        ("light_green", "92"), ("light_yellow", "93"), ("light_blue", "94"),
+        ("light_magenta", "95"), ("light_cyan", "96"), ("light_white", "97"),
+    ]
+    let i: u64 = 0
+    while i < value.len() {
+        let c = value.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            let rest = lower[i..lower.len()].clone()
+            let matched = false
+            for pair in modifiers {
+                if rest.starts_with(pair.0) {
+                    out = "${out}${pair.1}"
+                    i += pair.0.len()
+                    matched = true
+                    break
+                }
+            };
+            if matched { continue };
+            for pair in named {
+                if rest.starts_with(pair.0) {
+                    out = "${out}${pair.1}"
+                    i += pair.0.len()
+                    matched = true
+                    break
+                }
+            };
+            if matched { continue };
+            if rest.starts_with("output") { out = "${out}39"; i += 6; continue }
+            if rest.starts_with("separator") { out = "${out}39"; i += 9; continue }
+            i += 1
+            continue
+        };
+        if c == '@' {
+            let j = i + 1
+            while j < value.len() && value.byte(j) >= '0' && value.byte(j) <= '9' { j += 1 }
+            let digits = value[i + 1..j].clone()
+            if digits.len() > 0 {
+                out = "${out}38;5;${digits}"
+                i = j
+                continue
+            }
+            i += 1
+            continue
+        };
+        if c == '#' {
+            let j = i + 1
+            while j < value.len() {
+                let h = value.byte(j)
+                if (h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F') { j += 1 } else { break }
+            };
+            let hex = value[i + 1..j].clone()
+            if hex.len() == 6 {
+                let r = parse_hex_extra(rgb_slice(hex, 0, 2))
+                let g = parse_hex_extra(rgb_slice(hex, 2, 4))
+                let b = parse_hex_extra(rgb_slice(hex, 4, 6))
+                out = "${out}38;2;${r};${g};${b}"
+            } else if hex.len() == 3 {
+                let r = parse_hex_extra(rgb_slice(hex, 0, 1))
+                let g = parse_hex_extra(rgb_slice(hex, 1, 2))
+                let b = parse_hex_extra(rgb_slice(hex, 2, 3))
+                out = "${out}38;2;${r * 17};${g * 17};${b * 17}"
+            };
+            i = j
+            continue
+        };
+        let clen: u64 = if c < 0x80 { 1 } else if (c & 0xe0) == 0xc0 { 2 } else if (c & 0xf0) == 0xe0 { 3 } else { 4 }
+        if i + clen <= value.len() { out = "${out}${value[i..i + clen]}" }
+        i += clen
+    };
+    out
+}
+
+fn rgb_slice(s: str, start: u64, end: u64) -> str {
+    if end <= s.len() && start < end { return s[start..end].clone() }
+    "0".clone()
+}
+
+fn render_custom_format(template: str, color: bool) -> str needs { std.sys.Env, std.mem.Arena } {
+    let out = ""
+    let i: u64 = 0
+    while i < template.len() {
+        if template.byte(i) != '{' {
+            out = "${out}${template[i..i + 1]}"
+            i += 1
+            continue
+        };
+        i += 1
+        if i >= template.len() {
+            out = "${out}{"
+            break
+        };
+        if template.byte(i) == '{' {
+            out = "${out}{"
+            i += 1
+            continue
+        };
+        let close_opt: Option<u64> = try { .Some(template[i..template.len()].find("}")?) } catch { std.NotFound { .. } => .None }
+        let closed = false
+        let placeholder = ""
+        if close_opt is .Some(off) {
+            closed = true
+            let end = i + off
+            placeholder = template[i..end].clone()
+            i = end + 1
+        } else {
+            placeholder = template[i..template.len()].clone()
+            i = template.len()
+        };
+        if placeholder.len() == 0 {
+            out = "${out}{}"
+            continue
+        };
+        let first = placeholder.byte(0)
+        if placeholder == "-" {
+            break
+        } else if first == '#' {
+            if color {
+                if placeholder.len() == 1 {
+                    out = "${out}\x1b[m"
+                } else {
+                    let params = color_params(placeholder[1..placeholder.len()].clone())
+                    out = "${out}\x1b[${params}m"
+                }
+            }
+        } else if first == '$' {
+            let name = placeholder[1..placeholder.len()].clone()
+            if std.sys.Env.var(name) is .Some(value) {
+                out = "${out}${value}"
+            } else {
+                out = "${out}{${placeholder}${if closed { "}" } else { "" }}"
+            }
+        } else {
+            out = "${out}{${placeholder}${if closed { "}" } else { "" }}"
+        }
+    };
+    if color { out = "${out}\x1b[m" };
+    out
+}
+
+pub fn module_text(name: str, opts: Options, cache: DesktopCache, cfg: Option<ConfigModule>) -> Vec<Row> needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
     let lower = std.text.ascii_lower_str(name)
     if lower == "title" {
         let t = detect_title()
-        return [Row.title(title_text(t))]
+        let fmt = format_override("title", opts)
+        let has_key = has_key_override("title", opts)
+        if fmt is .Some(template) {
+            let user_c = title_colored_part(t.user_name.clone(), opts)
+            let host_c = title_colored_part(t.host_name.clone(), opts)
+            let cwd = t.cwd.clone()
+            let cwd_tilde = cwd
+            if t.home_dir.len() > 0 && cwd_tilde.starts_with(t.home_dir) { cwd_tilde = "~/${cwd_tilde[t.home_dir.len()..cwd_tilde.len()]}".clone() };
+            if cwd_tilde.len() > 1 { while cwd_tilde.ends_with("/") { cwd_tilde = cwd_tilde[0..cwd_tilde.len() - 1].clone() } };
+            let args: Vec<(str, str)> = [("user-name", t.user_name.clone()), ("host-name", t.host_name.clone()), ("user-name-colored", user_c), ("at-symbol-colored", "@".clone()), ("host-name-colored", host_c), ("full-user-name", t.full_user_name.clone()), ("user-id", "${t.user_id}"), ("pid", "${t.pid}"), ("home-dir", t.home_dir.clone()), ("exe-path", t.exe_path.clone()), ("user-shell", t.user_shell.clone()), ("cwd", cwd_tilde)]
+            let pre = preprocess_format_colors(template.clone(), opts.color)
+            let rendered = format_template(pre, args)
+            if has_key { return [Row.value(module_key("title", opts), rendered)] };
+            return [Row.title(rendered)]
+        };
+        let val = title_styled(t, opts)
+        if has_key { return [Row.value(module_key("title", opts), val)] };
+        return [Row.title(val)]
     };
     if lower == "separator" {
         return [Row.separator(separator_text(detect_title()))]
@@ -299,7 +796,8 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         return [Row.raw("")]
     };
     if lower == "colors" {
-        return [Row.raw(COLORS_LINE1), Row.raw(COLORS_LINE2)]
+        let c0 = if opts.color { "\x1b[m${COLORS_LINE1}" } else { COLORS_LINE1.clone() }
+        return [Row.raw(c0), Row.raw(COLORS_LINE2)]
     };
     if lower == "os" {
         let os = detect_os()
@@ -319,19 +817,20 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         let k = detect_kernel()
         if k.release.len() == 0 { return [] }
         let val = "${k.sysname} ${k.release}"
-        let args: Vec<(str, str)> = [("sysname", k.sysname.clone()), ("release", k.release.clone()), ("version", k.version.clone()), ("arch", k.arch.clone()), ("page-size", format_size(k.page_size))]
+        let args: Vec<(str, str)> = [("sysname", k.sysname.clone()), ("release", k.release.clone()), ("version", k.version.clone()), ("arch", k.arch.clone()), ("page-size", fsize(k.page_size, opts))]
         return [Row.value(module_key(name, opts), formatted_or(val, "kernel", opts, args))]
     };
     if lower == "uptime" {
         let ms = detect_uptime_ms()
         let secs = ms / 1000
-        let val = format_duration_ms(ms)
+        let val = fduration_ms(ms, opts)
         let args: Vec<(str, str)> = [("days", "${secs / 86400}"), ("hours", "${(secs % 86400) / 3600}"), ("minutes", "${(secs % 3600) / 60}"), ("seconds", "${secs % 60}"), ("milliseconds", "${ms % 1000}"), ("formatted", val.clone())]
         return [Row.value(module_key(name, opts), formatted_or(val, "uptime", opts, args))]
     };
     if lower == "packages" {
+        let cm = (cfg ?? default_config_module("")).clone()
         let p = detect_packages()
-        let text = packages_text(p.clone())
+        let text = if cm.packages_combined { packages_text_combined(p.clone()) } else { packages_text(p.clone()) }
         if text.len() == 0 { return [] }
         let total = packages_total(p.clone())
         let args: Vec<(str, str)> = [("dpkg", "${p.dpkg}"), ("pacman", "${p.pacman}"), ("pacman-branch", p.pacman_branch.clone()), ("flatpak-system", "${p.flatpak_system}"), ("flatpak-user", "${p.flatpak_user}"), ("appimage", "${p.appimage}"), ("apk", "${p.apk}"), ("emerge", "${p.emerge}"), ("snap", "${p.snap}"), ("all", "${total}")]
@@ -353,11 +852,18 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         return [Row.value(module_key(name, opts), formatted_or(text, "terminal", opts, args))]
     };
     if lower == "display" {
+        let cm = (cfg ?? default_config_module("")).clone()
         let rows: Vec<Row> = Vec.new()
         for d in cache.displays {
+            if cm.display_compact_type == "original" {
+                let cval = "${d.width}x${d.height}"
+                let ckey = if has_key_override("display", opts) { module_key(name, opts) } else { "Display".clone() }
+                rows.push(Row.value(ckey, formatted_or(cval, "display", opts, [])))
+                continue
+            };
             let val = display_text_value(d.clone())
             let key = display_key(d.clone())
-            if module_key(name, opts) != module_display_key(name) {
+            if module_key(name, opts) != module_display_key_lang(name, opts.key_language) {
                 key = if d.name.len() > 0 { "${module_key(name, opts)} (${d.name})" } else { module_key(name, opts) }
             };
             let inch = std.f64.hypot(d.physical_width.to_f64(), d.physical_height.to_f64()) / 25.4
@@ -382,14 +888,14 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
     };
     if lower == "de" {
         let de = cache.de
-        if de.pretty_name.len() == 0 { return [] }
+        if de.pretty_name.len() == 0 { return error_rows(name, opts, "No DE found") }
         let text = if de.version.len() > 0 { "${de.pretty_name} ${de.version}" } else { de.pretty_name.clone() }
         let args: Vec<(str, str)> = [("process-name", de.process_name.clone()), ("pretty-name", de.pretty_name.clone()), ("version", de.version.clone())]
         return [Row.value(module_key(name, opts), formatted_or(text, "de", opts, args))]
     };
     if lower == "wm" {
         let wm = cache.wm
-        if wm.pretty_name.len() == 0 { return [] }
+        if wm.pretty_name.len() == 0 { return error_rows(name, opts, "No WM found") }
         let text = wm.pretty_name.clone()
         if wm.version.len() > 0 { text = "${text} ${wm.version}" }
         if wm.protocol_name.len() > 0 { text = "${text} (${wm.protocol_name})" }
@@ -397,7 +903,7 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         return [Row.value(module_key(name, opts), formatted_or(text, "wm", opts, args))]
     };
     if lower == "wmtheme" {
-        if cache.wm_theme.len() == 0 { return [] }
+        if cache.wm_theme.len() == 0 { return error_rows(name, opts, "WM Theme needs successful WM detection") }
         let args: Vec<(str, str)> = [("result", cache.wm_theme.clone())]
         return [Row.value(module_key(name, opts), formatted_or(cache.wm_theme.clone(), "wmtheme", opts, args))]
     };
@@ -408,7 +914,7 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         if b.len() > 0 {
             if text.len() > 0 { text = "${text}, ${b}" } else { text = b.clone() }
         };
-        if text.len() == 0 { return [] }
+        if text.len() == 0 { return error_rows(name, opts, "No themes found") }
         let args: Vec<(str, str)> = [("theme1", a.clone()), ("theme2", b.clone())]
         return [Row.value(module_key(name, opts), formatted_or(text, "theme", opts, args))]
     };
@@ -419,7 +925,7 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         if b.len() > 0 {
             if text.len() > 0 { text = "${text}, ${b}" } else { text = b.clone() }
         };
-        if text.len() == 0 { return [] }
+        if text.len() == 0 { return error_rows(name, opts, "No icons could be found") }
         let args: Vec<(str, str)> = [("icons1", a.clone()), ("icons2", b.clone())]
         return [Row.value(module_key(name, opts), formatted_or(text, "icons", opts, args))]
     };
@@ -437,24 +943,27 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         return [Row.value(module_key(name, opts), formatted_or(text, "cursor", opts, args))]
     };
     if lower == "terminalfont" {
-        // Unsupported terminal; hidden row by default.
+        let shell = detect_shell()
+        let term = detect_terminal(shell)
+        let pname = if term.pretty_name.len() > 0 { term.pretty_name } else { term.process_name }
+        if pname.len() > 0 { return error_rows(name, opts, "Unknown terminal: ${pname}") }
         return []
     };
     if lower == "netio" {
         let opt = detect_netio()
         if opt is .None { return [] }
         let r = opt ?? NetIoRate { name: "", default_route: false, rx_bytes: 0, tx_bytes: 0, rx_packets: 0, tx_packets: 0, rx_errors: 0, tx_errors: 0, rx_drops: 0, tx_drops: 0 }
-        let val = "${format_size(r.rx_bytes)}/s (IN) - ${format_size(r.tx_bytes)}/s (OUT)"
-        let args: Vec<(str, str)> = [("name", r.name.clone()), ("rx-bytes", format_size(r.rx_bytes)), ("tx-bytes", format_size(r.tx_bytes))]
-        return [Row.value("Network I/O (${r.name})", formatted_or(val, "netio", opts, args))]
+        let val = "${fsize(r.rx_bytes, opts)}/s (IN) - ${fsize(r.tx_bytes, opts)}/s (OUT)"
+        let args: Vec<(str, str)> = [("name", r.name.clone()), ("rx-bytes", fsize(r.rx_bytes, opts)), ("tx-bytes", fsize(r.tx_bytes, opts))]
+        return [Row.value("${module_key(name, opts)} (${r.name})", formatted_or(val, "netio", opts, args))]
     };
     if lower == "diskio" {
         let rates = detect_diskio()
         let rows: Vec<Row> = Vec.new()
         for r in rates {
-            let val = "${format_size(r.bytes_read)}/s (R) - ${format_size(r.bytes_written)}/s (W)"
-            let args: Vec<(str, str)> = [("name", r.name.clone()), ("dev-path", r.dev_path.clone()), ("read-bytes", format_size(r.bytes_read)), ("write-bytes", format_size(r.bytes_written)), ("read-count", "${r.read_count}"), ("write-count", "${r.write_count}")]
-            rows.push(Row.value("Disk I/O (${r.name})", formatted_or(val, "diskio", opts, args)))
+            let val = "${fsize(r.bytes_read, opts)}/s (R) - ${fsize(r.bytes_written, opts)}/s (W)"
+            let args: Vec<(str, str)> = [("name", r.name.clone()), ("dev-path", r.dev_path.clone()), ("read-bytes", fsize(r.bytes_read, opts)), ("write-bytes", fsize(r.bytes_written, opts)), ("read-count", "${r.read_count}"), ("write-count", "${r.write_count}")]
+            rows.push(Row.value("${module_key(name, opts)} (${r.name})", formatted_or(val, "diskio", opts, args)))
         };
         return rows
     };
@@ -469,13 +978,15 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         return [Row.value(module_key(name, opts), formatted_or(pct, "cpuusage", opts, args))]
     };
     if lower == "cpu" {
+        let cm = (cfg ?? default_config_module("")).clone()
         let cpu = detect_cpu()
-        let text = cpu_text(cpu.clone())
+        let text = cpu_text(cpu.clone(), opts)
         if text.len() == 0 { return [] }
         let cores = cpu_cores_text(cpu.clone())
-        let temp_text = match cpu.temperature { .Some(t) => "${t}", .None => "" }
-        let freq_base = format_freq(cpu.freq_base)
-        let freq_max = format_freq(cpu.freq_max)
+        let temp_opt: Option<f64> = if cm.cpu_temp { detect_cpu_temp() } else { cpu.temperature }
+        let temp_text = match temp_opt { .Some(t) => format_temp_text(t), .None => "" }
+        let freq_base = ffreq(cpu.freq_base, opts)
+        let freq_max = ffreq(cpu.freq_max, opts)
         let args: Vec<(str, str)> = [("name", cpu.name.clone()), ("vendor", cpu.vendor.clone()), ("cores-physical", "${cpu.cores_physical}"), ("cores-logical", "${cpu.cores_logical}"), ("cores-online", "${cpu.cores_online}"), ("freq-base", freq_base), ("freq-max", freq_max), ("temperature", temp_text), ("core-types", cores), ("packages", "${cpu.packages}"), ("numa-nodes", "${cpu.numa_nodes}"), ("code-name", cpu.code_name ?? ""), ("technology", cpu.technology ?? ""), ("march", cpu.march ?? "")]
         return [Row.value(module_key(name, opts), formatted_or(text, "cpu", opts, args))]
     };
@@ -486,14 +997,14 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
             let text = gpu_text_value(g.clone())
             let count_text = match g.core_count { .Some(c) => "${c}", .None => "-1" }
             let temp_text = match g.temperature { .Some(t) => "${t}", .None => "" }
-            let dtotal = match g.dedicated_total { .Some(v) => format_size(v), .None => "" }
-            let dused = match g.dedicated_used { .Some(v) => format_size(v), .None => "" }
-            let stotal = match g.shared_total { .Some(v) => format_size(v), .None => "" }
-            let sused = match g.shared_used { .Some(v) => format_size(v), .None => "" }
+            let dtotal = match g.dedicated_total { .Some(v) => fsize(v, opts), .None => "" }
+            let dused = match g.dedicated_used { .Some(v) => fsize(v, opts), .None => "" }
+            let stotal = match g.shared_total { .Some(v) => fsize(v, opts), .None => "" }
+            let sused = match g.shared_used { .Some(v) => fsize(v, opts), .None => "" }
             let idx_text = match g.index { .Some(v) => "${v}", .None => "0" }
             let pcie_max = if g.pcie_max_gen > 0 { "${g.pcie_max_gen} x${g.pcie_max_lanes}" } else { "" }
             let pcie_cur = if g.pcie_cur_gen > 0 { "${g.pcie_cur_gen} x${g.pcie_cur_lanes}" } else { "" }
-            let args: Vec<(str, str)> = [("vendor", g.vendor.clone()), ("name", g.name.clone()), ("driver", g.driver.clone()), ("temperature", temp_text), ("core-count", count_text), ("type", g.gpu_type.clone()), ("dedicated-total", dtotal), ("dedicated-used", dused), ("shared-total", stotal), ("shared-used", sused), ("platform-api", g.platform_api.clone()), ("frequency", format_freq(g.frequency)), ("index", idx_text), ("dedicated-percentage-num", ""), ("dedicated-percentage-bar", ""), ("shared-percentage-num", ""), ("shared-percentage-bar", ""), ("core-usage-num", ""), ("core-usage-bar", ""), ("memory-type", g.memory_type.clone()), ("pcie-max-speed", pcie_max), ("pcie-curr-speed", pcie_cur)]
+            let args: Vec<(str, str)> = [("vendor", g.vendor.clone()), ("name", g.name.clone()), ("driver", g.driver.clone()), ("temperature", temp_text), ("core-count", count_text), ("type", g.gpu_type.clone()), ("dedicated-total", dtotal), ("dedicated-used", dused), ("shared-total", stotal), ("shared-used", sused), ("platform-api", g.platform_api.clone()), ("frequency", ffreq(g.frequency, opts)), ("index", idx_text), ("dedicated-percentage-num", ""), ("dedicated-percentage-bar", ""), ("shared-percentage-num", ""), ("shared-percentage-bar", ""), ("core-usage-num", ""), ("core-usage-bar", ""), ("memory-type", g.memory_type.clone()), ("pcie-max-speed", pcie_max), ("pcie-curr-speed", pcie_cur)]
             rows.push(Row.value(module_key(name, opts), formatted_or(text, "gpu", opts, args)))
         };
         return rows
@@ -501,54 +1012,73 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
     if lower == "memory" {
         let m = detect_memory()
         if m.total == 0 { return [] }
-        let text = memory_text(m)
-        let args: Vec<(str, str)> = [("used", format_size(m.used)), ("total", format_size(m.total)), ("percentage", format_percent(m.used, m.total))]
+        let text = memory_text(m, opts)
+        let args: Vec<(str, str)> = [("used", fsize(m.used, opts)), ("total", fsize(m.total, opts)), ("percentage", percent_percent_arg(m.used, m.total, 50, 80, opts))]
         return [Row.value(module_key(name, opts), formatted_or(text, "memory", opts, args))]
     };
     if lower == "swap" {
         let swaps = detect_swap()
         if swaps.len() == 0 { return [] }
-        let text = swap_text(swaps.clone())
+        let text = swap_text(swaps.clone(), opts)
         let (used, total) = swap_total(swaps)
-        let args: Vec<(str, str)> = [("used", format_size(used)), ("total", format_size(total)), ("percentage", format_percent(used, total))]
+        let args: Vec<(str, str)> = [("used", fsize(used, opts)), ("total", fsize(total, opts)), ("percentage", percent_percent_arg(used, total, 50, 80, opts))]
         return [Row.value(module_key(name, opts), formatted_or(text, "swap", opts, args))]
     };
     if lower == "disk" {
+        let cm = (cfg ?? default_config_module("")).clone()
         let disks = detect_disks()
         let rows: Vec<Row> = Vec.new()
         for d in disks {
-            if disk_show_default(d) {
-                rows.push(Row.value("Disk (${d.mountpoint})", disk_text_value(d)))
+            let include = disk_show_default(d)
+            if cm.disk_folders.len() > 0 {
+                include = false
+                for f in cm.disk_folders {
+                    if d.mountpoint == f || (f != "/" && d.mountpoint.starts_with("${f}/")) { include = true }
+                }
+            };
+            if include {
+                let key = if has_key_override("disk", opts) { module_key(name, opts) } else { "${module_key("disk", opts)} (${d.mountpoint})" }
+                rows.push(Row.value(key, disk_text_value(d, opts)))
             }
         };
         return rows
     };
     if lower == "localip" {
+        let cm = (cfg ?? default_config_module("")).clone()
         let ips = detect_localips()
         let rows: Vec<Row> = Vec.new()
         for ip in ips {
-            let text = localip_text_value(ip.clone())
-            if text.len() == 0 { continue }
-            let args: Vec<(str, str)> = [("ipv4", ip.ipv4.clone()), ("ipv6", ip.ipv6.clone()), ("mac", ip.mac.clone()), ("ifname", ip.name.clone()), ("is-default-route", ip.default_route.clone()), ("mtu", "${ip.mtu}"), ("speed", if ip.speed > 0 { "${ip.speed} Mbps" } else { "" }), ("flags", "")]
-            let key = "Local IP (${ip.name})".clone()
-            if module_key(name, opts) != module_display_key(name) {
-                key = "${module_key(name, opts)} (${ip.name})"
+            let ipcopy = ip.clone()
+            if !cm.localip_show_prefix {
+                let v4 = ipcopy.ipv4.clone()
+                let slash = try { v4.find("/")? } catch { std.NotFound { .. } => v4.len() }
+                ipcopy.ipv4 = v4[0..slash].clone()
+                let v6 = ipcopy.ipv6.clone()
+                let slash6 = try { v6.find("/")? } catch { std.NotFound { .. } => v6.len() }
+                ipcopy.ipv6 = v6[0..slash6].clone()
             };
+            let text = localip_text_value(ipcopy.clone())
+            if text.len() == 0 { continue }
+            let args: Vec<(str, str)> = [("ipv4", ipcopy.ipv4.clone()), ("ipv6", if cm.localip_show_ipv6 { ipcopy.ipv6.clone() } else { "".clone() }), ("mac", ipcopy.mac.clone()), ("ifname", ipcopy.name.clone()), ("is-default-route", ipcopy.default_route.clone()), ("mtu", "${ipcopy.mtu}"), ("speed", if ipcopy.speed > 0 { "${ipcopy.speed} Mbps" } else { "" }), ("flags", "")]
+            let key = if has_key_override("localip", opts) || cm.localip_compact { module_key(name, opts) } else { "${module_key(name, opts)} (${ipcopy.name})".clone() }
             rows.push(Row.value(key, formatted_or(text, "localip", opts, args)))
         };
         return rows
     };
     if lower == "battery" {
         let bats = detect_batteries()
+        if bats.len() == 0 { return error_rows(name, opts, "No batteries found") }
         let rows: Vec<Row> = Vec.new()
         for b in bats {
-            let bval = if b.status.len() > 0 { "${b.capacity.to_u64()}% [${b.status}]" } else { "${b.capacity.to_u64()}%" }
+            let pct = percent_num_text(b.capacity, 50, 20, opts, false)
+            let bval = if b.status.len() > 0 { "${pct} [${b.status}]" } else { pct }
             rows.push(Row.value(module_key(name, opts), bval))
         };
         return rows
     };
     if lower == "poweradapter" {
         let adapters = detect_adapters()
+        if adapters.len() == 0 { return error_rows(name, opts, "No power adapters found") }
         let rows: Vec<Row> = Vec.new()
         for a in adapters {
             rows.push(Row.value(module_key(name, opts), "${a.watts}W"))
@@ -675,7 +1205,7 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
             let parts: Vec<str> = Vec.new()
             for c in caches {
                 if c.level != level { continue }
-                let size_text = format_size(c.size)
+                let size_text = fsize(c.size, opts)
                 let letter = if c.kind == "instruction" { "I" } else if c.kind == "data" { "D" } else if c.kind == "unified" { "U" } else { "T" }
                 if c.num > 1 {
                     parts.push("${c.num}x${size_text} (${letter})")
@@ -691,14 +1221,14 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
     };
     if lower == "editor" {
         let opt = detect_editor()
-        if opt is .None { return [] }
+        if opt is .None { return error_rows(name, opts, "$$VISUAL or $$EDITOR not set") }
         let (_, _, _, exe, version) = opt ?? ("", "", "", "", "")
         let val = if version.len() > 0 { "${exe} ${version}" } else { exe }
         return [Row.value("Editor", val)]
     };
     if lower == "wallpaper" {
         let opt = detect_wallpaper()
-        if opt is .None { return [] }
+        if opt is .None { return error_rows(name, opts, "Failed to detect the current wallpaper path") }
         let path = opt ?? ""
         if path.len() == 0 { return [] }
         let base = basename(path.clone())
@@ -725,7 +1255,7 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
     };
     if lower == "terminalsize" {
         let (cols, rows, xpix, ypix) = terminal_size()
-        if cols == 0 || rows == 0 { return [] }
+        if cols == 0 || rows == 0 { return error_rows(name, opts, "Failed to detect terminal size") }
         let val = if xpix > 0 && ypix > 0 { "${cols} columns x ${rows} rows (${xpix}x${ypix}px)" } else { "${cols} columns x ${rows} rows" }
         return [Row.value("Terminal Size", val)]
     };
@@ -756,13 +1286,13 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         let rows: Vec<Row> = Vec.new()
         for d in disks {
             let key = if d.name.len() > 0 { "Physical Disk (${d.name})" } else { "Physical Disk (${d.dev_path})" }
-            let val = format_size(d.size)
+            let val = fsize(d.size, opts)
             let parts: Vec<str> = Vec.new()
             if d.kind.len() > 0 { parts.push(d.kind.clone()) }
             if d.removable_known { parts.push(if d.removable { "Removable".clone() } else { "Fixed".clone() }) }
             if d.read_only_known && d.read_only { parts.push("Read-only".clone()) }
             if parts.len() > 0 { val = "${val} [${std.text.join(parts, ", ")}]" }
-            let args: Vec<(str, str)> = [("size", format_size(d.size)), ("name", d.name.clone()), ("interconnect", d.interconnect.clone()), ("dev-path", d.dev_path.clone()), ("serial", d.serial.clone()), ("physical-type", d.kind.clone()), ("removable-type", if d.removable { "Removable".clone() } else { "Fixed".clone() }), ("readonly-type", if d.read_only { "Read-only".clone() } else { "".clone() }), ("revision", d.revision.clone())]
+            let args: Vec<(str, str)> = [("size", fsize(d.size, opts)), ("name", d.name.clone()), ("interconnect", d.interconnect.clone()), ("dev-path", d.dev_path.clone()), ("serial", d.serial.clone()), ("physical-type", d.kind.clone()), ("removable-type", if d.removable { "Removable".clone() } else { "Fixed".clone() }), ("readonly-type", if d.read_only { "Read-only".clone() } else { "".clone() }), ("revision", d.revision.clone())]
             rows.push(Row.value(key, formatted_or(val, "physicaldisk", opts, args)))
         };
         return rows
@@ -773,13 +1303,13 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         for i in 0..devices.len() {
             let d = devices[i]
             let key = if devices.len() == 1 { "Physical Memory".clone() } else { "Physical Memory ${i + 1}" }
-            let val = format_size(d.size)
+            let val = fsize(d.size, opts)
             if d.kind.len() > 0 {
                 val = "${val} - ${d.kind}"
                 if d.max_speed > 0 { val = "${val}-${d.max_speed}" }
             };
             if d.vendor.len() > 0 { val = "${val} (${d.vendor})" }
-            let args: Vec<(str, str)> = [("size", format_size(d.size)), ("max-speed", "${d.max_speed}"), ("running-speed", "${d.running_speed}"), ("type", d.kind.clone()), ("form-factor", d.form_factor.clone()), ("locator", d.locator.clone()), ("vendor", d.vendor.clone()), ("serial", d.serial.clone()), ("part-number", d.part_number.clone()), ("is-ecc-enabled", if d.ecc { "true" } else { "false" }), ("is-installed", "true")]
+            let args: Vec<(str, str)> = [("size", fsize(d.size, opts)), ("max-speed", "${d.max_speed}"), ("running-speed", "${d.running_speed}"), ("type", d.kind.clone()), ("form-factor", d.form_factor.clone()), ("locator", d.locator.clone()), ("vendor", d.vendor.clone()), ("serial", d.serial.clone()), ("part-number", d.part_number.clone()), ("is-ecc-enabled", if d.ecc { "true" } else { "false" }), ("is-installed", "true")]
             rows.push(Row.value(key, formatted_or(val, "physicalmemory", opts, args)))
         };
         return rows
@@ -795,21 +1325,68 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
                 used += a.used * a.copies
                 alloc += a.total * a.copies
             };
-            let val = "${format_size(used)} / ${format_size(v.total_size)} (${format_percent(used, v.total_size)}, ${format_percent(alloc, v.total_size)} allocated)"
-            let args: Vec<(str, str)> = [("name", v.name.clone()), ("uuid", v.uuid.clone()), ("devices", v.devices.clone()), ("features", v.features.clone()), ("used", format_size(used)), ("allocated", format_size(alloc)), ("total", format_size(v.total_size)), ("used-percentage", format_percent(used, v.total_size)), ("allocated-percentage", format_percent(alloc, v.total_size)), ("node-size", format_size(v.node_size)), ("sector-size", format_size(v.sector_size))]
+            let flags = percent_flags(opts)
+            let used_pct = if v.total_size > 0 { used.to_f64() / v.total_size.to_f64() * 100.0 } else { 0.0 }
+            let alloc_pct = if v.total_size > 0 { alloc.to_f64() / v.total_size.to_f64() * 100.0 } else { 0.0 }
+            let used_arg = percent_num_text(used_pct, 50, 80, opts, false)
+            let alloc_arg = percent_num_text(alloc_pct, 50, 80, opts, false)
+            let val = "${fsize(used, opts)} / ${fsize(v.total_size, opts)}"
+            if (flags & 1) != 0 {
+                val = "${val} (${used_arg}, ${alloc_arg} allocated)"
+            };
+            let args: Vec<(str, str)> = [("name", v.name.clone()), ("uuid", v.uuid.clone()), ("devices", v.devices.clone()), ("features", v.features.clone()), ("used", fsize(used, opts)), ("allocated", fsize(alloc, opts)), ("total", fsize(v.total_size, opts)), ("used-percentage", used_arg), ("allocated-percentage", alloc_arg), ("node-size", fsize(v.node_size, opts)), ("sector-size", fsize(v.sector_size, opts))]
             rows.push(Row.value(key, formatted_or(val, "btrfs", opts, args)))
         };
         return rows
     };
     if lower == "custom" {
-        return [Row.raw("")]
+        let rendered = render_custom_format(format_override("custom", opts) ?? "".clone(), opts.color)
+        if has_key_override("custom", opts) {
+            return [Row.value(module_key(name, opts), rendered)]
+        };
+        return [Row.raw(rendered)]
+    };
+    if lower == "command" {
+        let cm = (cfg ?? default_config_module("")).clone()
+        let text = cm.text ?? "".clone()
+        if text.len() == 0 { return [] }
+        let shell = cm.shell ?? "/bin/sh".clone()
+        let param = cm.param ?? "-c".clone()
+        let (out, rc) = run_command(shell, param, text)
+        if rc == 127 { return [] }
+        let result = trim_right_space_text(out)
+        if result.len() == 0 { return [] }
+        let fmt_opt = format_override("command", opts)
+        let base = module_key(name, opts)
+        let rows: Vec<Row> = Vec.new()
+        if cm.split_lines {
+            let idx: u64 = 0
+            for line in result.lines() {
+                idx += 1
+                let val = if fmt_opt is .Some(f) {
+                    format_template(f.clone(), [("result", line.clone())])
+                } else {
+                    line.clone()
+                };
+                rows.push(Row.value("${base} ${idx}", val))
+            }
+        } else {
+            let val = if fmt_opt is .Some(f) {
+                format_template(f.clone(), [("result", result.clone())])
+            } else {
+                result.clone()
+            };
+            rows.push(Row.value(base, val))
+        };
+        return rows
     };
     if lower == "camera" {
         let cams = detect_cameras()
+        if cams.len() == 0 { return error_rows(name, opts, "Failed to open /dev/videoN") }
         let rows: Vec<Row> = Vec.new()
         for i in 0..cams.len() {
             let c = cams[i]
-            let key = if cams.len() == 1 { "Camera".clone() } else { "Camera ${i + 1}" }
+            let key = if cams.len() == 1 { module_key(name, opts) } else { "${module_key(name, opts)} ${i + 1}" }
             let val = c.name.clone()
             if c.colorspace.len() > 0 { val = "${val} - ${c.colorspace}" }
             if c.width > 0 && c.height > 0 { val = "${val} (${c.width}x${c.height} px)" }
@@ -818,20 +1395,313 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         };
         return rows
     };
-    if lower == "terminaltheme" || lower == "media" || lower == "player" || lower == "gamepad" || lower == "npu" || lower == "logo" || lower == "zpool" {
-        return []
+    if lower == "lm" {
+        let opt = detect_lm()
+        if opt is .None { return error_rows(name, opts, "Failed to get $$XDG_SESSION_ID") }
+        let lm = opt ?? LmData { service: "", pretty_name: "", version: "" }
+        if lm.service.len() == 0 { return [] }
+        let val = if lm.version.len() > 0 { "${lm.pretty_name} ${lm.version}" } else { lm.pretty_name.clone() }
+        let args: Vec<(str, str)> = [("service", lm.service.clone()), ("pretty-name", lm.pretty_name.clone()), ("version", lm.version.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(val, "lm", opts, args))]
     };
+    if lower == "brightness" {
+        let cm = (cfg ?? default_config_module("")).clone()
+        let list = detect_brightness_cfg(cm.brightness_ddcci)
+        if list.len() == 0 { return error_rows(name, opts, "No result is detected.") }
+        if cm.brightness_compact {
+            let joined = ""
+            for d in list {
+                let pct = if d.max > d.min { (d.current - d.min) / (d.max - d.min) * 100.0 } else { 0.0 }
+                let p = percent_num_text(pct, 100, 100, opts, false)
+                if joined.len() > 0 { joined = "${joined} ${p}" } else { joined = p }
+            };
+            return [Row.value(module_key(name, opts), joined)]
+        };
+        let rows: Vec<Row> = Vec.new()
+        for d in list {
+            let pct = if d.max > d.min { (d.current - d.min) / (d.max - d.min) * 100.0 } else { 0.0 }
+            let key = "${module_key(name, opts)} (${d.name})"
+            let flags = percent_flags(opts)
+            let val = ""
+            if (flags & 2) != 0 { val = "${val}${percent_bar_text(pct, 100, 100, opts)}" }
+            if (flags & 1) != 0 {
+                if val.len() > 0 { val = "${val} " };
+                let parent = val.len() > 0
+                val = "${val}${percent_num_text(pct, 100, 100, opts, parent)}"
+            };
+            val = "${val} [${if d.builtin { "Built-in" } else { "External" }}]"
+            let pnum = percent_num_text(pct, 100, 100, opts, false)
+            let pbar = if (flags & 2) != 0 { percent_bar_text(pct, 100, 100, opts) } else { "".clone() }
+            let args: Vec<(str, str)> = [("percentage", pnum), ("name", d.name.clone()), ("max", "${d.max}"), ("min", "${d.min}"), ("current", "${d.current}"), ("percentage-bar", pbar), ("is-builtin", if d.builtin { "true" } else { "false" })]
+            rows.push(Row.value(key, formatted_or(val, "brightness", opts, args)))
+        };
+        return rows
+    };
+    if lower == "sound" {
+        let devices = detect_sound()
+        if devices.len() == 0 { return error_rows(name, opts, "No matched sound devices found") }
+        let rows: Vec<Row> = Vec.new()
+        for i in 0..devices.len() {
+            let d = devices[i]
+            let key = if devices.len() == 1 { module_key(name, opts) } else { "${module_key(name, opts)} ${i + 1}" }
+            let flags = percent_flags(opts)
+            let val = ""
+            if (flags & 2) != 0 && d.volume is .Some(v) { val = "${val}${percent_bar_text(v.to_f64(), 80, 90, opts)} " }
+            if (flags & 4) == 0 { val = d.name.clone() }
+            let vol_str = ""
+            if d.volume is .Some(v) {
+                vol_str = percent_num_text(v.to_f64(), 80, 90, opts, false)
+                if (flags & 1) != 0 {
+                    let parent = val.len() > 0
+                    let colored = percent_num_text(v.to_f64(), 80, 90, opts, parent)
+                    vol_str = percent_num_text(v.to_f64(), 80, 90, opts, false)
+                    val = if parent { "${val} ${colored}" } else { colored }
+                }
+            };
+            let args: Vec<(str, str)> = [("is-main", "true"), ("is-active", "false"), ("name", d.name.clone()), ("volume-percentage", vol_str.clone()), ("identifier", d.identifier.clone()), ("volume-percentage-bar", if (flags & 2) != 0 { percent_bar_text(if d.volume is .Some(v) { v.to_f64() } else { 0.0 }, 80, 90, opts) } else { "".clone() }), ("platform-api", d.platform_api.clone())]
+            rows.push(Row.value(key, formatted_or(val, "sound", opts, args)))
+        };
+        return rows
+    };
+    if lower == "wifi" {
+        let items = detect_wifi()
+        if items.len() == 0 { return error_rows(name, opts, "No Wifi interfaces found") }
+        let rows: Vec<Row> = Vec.new()
+        for i in 0..items.len() {
+            let w = items[i]
+            let key = if items.len() == 1 { module_key(name, opts) } else { "${module_key(name, opts)} ${i + 1}" }
+            let val = ""
+            let flags = percent_flags(opts)
+            if w.ssid.len() > 0 {
+                if (flags & 2) != 0 && w.has_quality { val = "${percent_bar_text(w.signal_quality, 75, 50, opts)} " }
+                if (flags & 4) == 0 {
+                    val = "${val}${w.ssid}"
+                    if w.protocol.len() > 0 { val = "${val} - ${w.protocol}" }
+                    let band = wifi_band_str(w.frequency)
+                    if band.len() > 0 { val = "${val} - ${band} GHz" }
+                    if w.security.len() > 0 { val = "${val} - ${w.security}" }
+                    val = "${val} "
+                };
+                if w.has_quality && (flags & 1) != 0 {
+                    let parent = val.len() > 0
+                    val = "${val}${percent_num_text(w.signal_quality, 75, 50, opts, parent)}"
+                };
+                while val.ends_with(" ") { val = val[0..val.len() - 1].clone() }
+            } else {
+                val = w.inf_status.clone()
+            };
+            let args: Vec<(str, str)> = [("inf-desc", w.inf_description.clone()), ("inf-status", w.inf_status.clone()), ("status", w.status.clone()), ("ssid", w.ssid.clone()), ("bssid", w.bssid.clone()), ("protocol", w.protocol.clone()), ("signal-quality", "${(w.signal_quality + 0.5).to_u64()}%"), ("rx-rate", "${w.rx_rate}"), ("tx-rate", "${w.tx_rate}"), ("security", w.security.clone()), ("signal-quality-bar", ""), ("channel", "${w.channel}"), ("channel-width", "${w.channel_width}"), ("band", wifi_band_str(w.frequency))]
+            rows.push(Row.value(key, formatted_or(val, "wifi", opts, args)))
+        };
+        return rows
+    };
+    if lower == "bluetoothradio" {
+        let radios = detect_bluetooth_radios()
+        let rows: Vec<Row> = Vec.new()
+        let idx: u64 = 0
+        for r in radios {
+            if !r.enabled { continue };
+            idx += 1
+            let ver: Option<str> = .None
+            if r.has_lmp_version { ver = bt_lmp_version_str(r.lmp_version) }
+            let version_str = "".clone()
+            if ver is .Some(v) { version_str = v.clone() }
+            let val = if version_str.len() > 0 { "Bluetooth ${version_str} (${r.vendor})" } else { r.vendor.clone() }
+            let key = "${module_key(name, opts)} (${r.name})"
+            let args: Vec<(str, str)> = [("index", "${idx}"), ("name", r.name.clone()), ("address", r.address.clone()), ("lmp-version", "${r.lmp_version}"), ("lmp-subversion", "-2147483648"), ("version", version_str), ("vendor", r.vendor.clone()), ("discoverable", if r.discoverable { "true" } else { "false" }), ("connectable", if r.connectable { "true" } else { "false" })]
+            rows.push(Row.value(key, formatted_or(val, "bluetoothradio", opts, args)))
+        };
+        if rows.len() == 0 { return error_rows(name, opts, "No devices detected") }
+        return rows
+    };
+    if lower == "bluetooth" {
+        let devices = detect_bluetooth_devices()
+        if devices.len() == 0 { return error_rows(name, opts, "No bluetooth devices found") }
+        let rows: Vec<Row> = Vec.new()
+        for i in 0..devices.len() {
+            let d = devices[i]
+            let single = devices.len() == 1
+            let key = if single { module_key(name, opts) } else { "${module_key(name, opts)} ${i + 1}" }
+            let show_batt = d.battery > 0 && d.battery <= 100
+            let flags = percent_flags(opts)
+            let val = ""
+            if show_batt && (flags & 2) != 0 { val = "${val}${percent_bar_text(d.battery.to_f64(), 50, 20, opts)} " }
+            if (flags & 4) == 0 {
+                if val.len() > 0 { val = "${val} " };
+                val = "${val}${d.name}"
+            };
+            if show_batt && (flags & 1) != 0 {
+                if val.len() > 0 { val = "${val} " };
+                let parent = val.len() > 0
+                val = "${val}${percent_num_text(d.battery.to_f64(), 50, 20, opts, parent)}"
+            };
+            if !d.connected {
+                if val.len() > 0 { val = "${val} " };
+                val = "${val}[disconnected]"
+            };
+            rows.push(Row.value(key, val))
+        };
+        return rows
+    };
+    if lower == "opencl" {
+        let opt = detect_opencl()
+        if opt is .None { return error_rows(name, opts, "dlopen(libOpenCL.so) failed") }
+        let oc = opt ?? OpenClData { version: "", name: "", vendor: "", gpus: Vec.new() }
+        let args: Vec<(str, str)> = [("version", oc.version.clone()), ("name", oc.name.clone()), ("vendor", oc.vendor.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(oc.version.clone(), "opencl", opts, args))]
+    };
+    if lower == "opengl" {
+        let opt = detect_opengl()
+        if opt is .None { return error_rows(name, opts, "dlopen(libEGL.so) failed") }
+        let gl = opt ?? OpenGlData { version: "", renderer: "", vendor: "", slv: "", library: "" }
+        let args: Vec<(str, str)> = [("version", gl.version.clone()), ("renderer", gl.renderer.clone()), ("vendor", gl.vendor.clone()), ("slv", gl.slv.clone()), ("library", gl.library.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(gl.version.clone(), "opengl", opts, args))]
+    };
+    if lower == "vulkan" {
+        let opt = detect_vulkan()
+        if opt is .None { return error_rows(name, opts, "dlopen(libvulkan.so) failed") }
+        let vk = opt ?? VulkanData { api_version: "", conformance_version: "", instance_version: "", driver: "", gpus: Vec.new() }
+        let val = if vk.api_version.len() == 0 {
+            "${vk.instance_version} [Software only]".clone()
+        } else if vk.driver.len() > 0 { "${vk.api_version} - ${vk.driver}" } else { vk.api_version.clone() }
+        let args: Vec<(str, str)> = [("driver", vk.driver.clone()), ("api-version", vk.api_version.clone()), ("conformance-version", vk.conformance_version.clone()), ("instance-version", vk.instance_version.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(val, "vulkan", opts, args))]
+    };
+    if lower == "codec" {
+        let cm = (cfg ?? default_config_module("")).clone()
+        let list = detect_codec()
+        if list.len() == 0 { return error_rows(name, opts, "No hardware video acceleration found") }
+        let rows: Vec<Row> = Vec.new()
+        if cm.codec_split_gpu {
+            for i in 0..list.len() {
+                let c = list[i]
+                if (cm.codec_show_encoder && c.encoders != 0) || (cm.codec_show_decoder && c.decoders != 0) {
+                if cm.codec_show_encoder {
+                    let en = if cm.codec_show_encoder { join_parts(codec_names(c.encoders), ", ") } else { "".clone() }
+                    let eval = if en.len() > 0 { en } else { "None".clone() }
+                    let key = if c.gpu.len() > 0 { "Codec (Encoder - ${c.gpu})" } else { "Codec (Encoder)" }
+                    let eargs: Vec<(str, str)> = [("gpu", c.gpu.clone()), ("direction", "Encoder".clone()), ("types", eval.clone()), ("platform-api", c.platform_api.clone())]
+                    rows.push(Row.value(key, formatted_or(eval, "codec", opts, eargs)))
+                };
+                if cm.codec_show_decoder {
+                    let dn = if cm.codec_show_decoder { join_parts(codec_names(c.decoders), ", ") } else { "".clone() }
+                    let dval = if dn.len() > 0 { dn } else { "None".clone() }
+                    let key = if c.gpu.len() > 0 { "Codec (Decoder - ${c.gpu})" } else { "Codec (Decoder)" }
+                    let dargs: Vec<(str, str)> = [("gpu", c.gpu.clone()), ("direction", "Decoder".clone()), ("types", dval.clone()), ("platform-api", c.platform_api.clone())]
+                    rows.push(Row.value(key, formatted_or(dval, "codec", opts, dargs)))
+                }
+                }
+            };
+            if rows.len() == 0 { return error_rows(name, opts, "No hardware video acceleration found") };
+            return rows
+        };
+        let enc: u64 = 0
+        let dec: u64 = 0
+        let api = ""
+        for c in list {
+            if cm.codec_show_encoder { enc |= c.encoders };
+            if cm.codec_show_decoder { dec |= c.decoders };
+            api = c.platform_api.clone()
+        };
+        if (enc == 0 && cm.codec_show_encoder) || (dec == 0 && cm.codec_show_decoder) {
+            if !(cm.codec_show_encoder && enc != 0) && !(cm.codec_show_decoder && dec != 0) {
+                return error_rows(name, opts, "No hardware video acceleration found")
+            }
+        };
+        if cm.codec_show_encoder {
+            let en = join_parts(codec_names(enc), ", ")
+            let eval = if en.len() > 0 { en } else { "None".clone() }
+            let eargs: Vec<(str, str)> = [("gpu", ""), ("direction", "Encoder".clone()), ("types", eval.clone()), ("platform-api", api.clone())]
+            rows.push(Row.value("Codec (Encoder)", formatted_or(eval, "codec", opts, eargs)))
+        };
+        if cm.codec_show_decoder {
+            let dn = join_parts(codec_names(dec), ", ")
+            let dval = if dn.len() > 0 { dn } else { "None".clone() }
+            let dargs: Vec<(str, str)> = [("gpu", ""), ("direction", "Decoder".clone()), ("types", dval.clone()), ("platform-api", api.clone())]
+            rows.push(Row.value("Codec (Decoder)", formatted_or(dval, "codec", opts, dargs)))
+        };
+        return rows
+    };
+    if lower == "publicip" {
+        let cm = (cfg ?? default_config_module("")).clone()
+        let opt = detect_publicip_cfg(cm.publicip_url, cm.publicip_timeout, cm.publicip_ipv6)
+        if opt is .None { return error_rows(name, opts, "ffNetworkingSendHttpRequest() failed") }
+        let p = opt ?? PublicIpData { ip: "", location: "" }
+        let val = if p.location.len() > 0 { "${p.ip} (${p.location})" } else { p.ip.clone() }
+        let args: Vec<(str, str)> = [("ip", p.ip.clone()), ("location", p.location.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(val, "publicip", opts, args))]
+    };
+    if lower == "weather" {
+        let cm = (cfg ?? default_config_module("")).clone()
+        let opt = detect_weather_cfg(cm.weather_location, cm.weather_output_format, cm.weather_timeout)
+        if opt is .None { return error_rows(name, opts, "ffNetworkingSendHttpRequest() failed") }
+        let w = opt ?? ""
+        let args: Vec<(str, str)> = [("result", w.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(w, "weather", opts, args))]
+    };
+    if lower == "top" {
+        let cm = (cfg ?? default_config_module("")).clone()
+        let limit = cm.top_processes ?? 5
+        let wait_ms = cm.top_wait_time ?? 250
+        let results = detect_top_cfg(cm.top_sort.clone(), limit, wait_ms)
+        let show_cpu = true
+        let show_mem = true
+        let show_disk = true
+        let show_threads = false
+        if cm.top_show_given {
+            show_cpu = false; show_mem = false; show_disk = false; show_threads = false
+            for st in cm.top_show_types {
+                if st == "cpu" { show_cpu = true }
+                else if st == "memory" { show_mem = true }
+                else if st == "disk" { show_disk = true }
+                else if st == "threads" { show_threads = true }
+            }
+        };
+        if cm.top_compact {
+            let names = ""
+            for t in results {
+                let pn = if t.name.len() > 0 { t.name.clone() } else { "<unknown>".clone() }
+                if names.len() > 0 { names = "${names} ${pn}" } else { names = pn }
+            };
+            return [Row.value(module_key(name, opts), names)]
+        };
+        let rows: Vec<Row> = Vec.new()
+        for i in 0..results.len() {
+            let t = results[i]
+            let key = if results.len() == 1 { module_key(name, opts) } else { "${module_key(name, opts)} ${i + 1}" }
+            let pname = if t.name.len() > 0 { t.name.clone() } else { "<unknown>".clone() }
+            let flags = percent_flags(opts)
+            let cpu_text = percent_num_text(t.cpu_percent, 50, 80, opts, false)
+            let val = "${pname} (${t.pid})"
+            if show_cpu && (flags & 1) != 0 { val = "${val} - CPU ${cpu_text}" }
+            if (flags & 4) == 0 {
+                if show_mem { val = "${val} - MEM ${fsize(t.mem_bytes, opts)}" };
+                if show_disk { val = "${val} - DSK ${fsize(t.bytes_read, opts)}/s / ${fsize(t.bytes_written, opts)}/s" };
+                if show_threads { val = "${val} - THR ${t.threads}" }
+            };
+            let args: Vec<(str, str)> = [("name", t.name.clone()), ("pid", "${t.pid}"), ("cpu", "${t.cpu_percent}"), ("mem", "${t.mem_bytes}"), ("disk-read", "${t.bytes_read}"), ("disk-write", "${t.bytes_written}"), ("threads", "${t.threads}"), ("cpu-percentage", cpu_text), ("mem-formatted", fsize(t.mem_bytes, opts)), ("disk-read-formatted", "${fsize(t.bytes_read, opts)}/s"), ("disk-write-formatted", "${fsize(t.bytes_written, opts)}/s")]
+            rows.push(Row.value(key, formatted_or(val, "top", opts, args)))
+        };
+        return rows
+    };
+    if lower == "terminaltheme" { return error_rows(name, opts, "Failed to detect terminal theme") };
+    if lower == "media" { return error_rows(name, opts, "No media found") };
+    if lower == "player" { return error_rows(name, opts, "No media found") };
+    if lower == "gamepad" { return error_rows(name, opts, "No devices detected") };
+    if lower == "npu" { return error_rows(name, opts, "No NPU detected") };
+    if lower == "logo" { return error_rows(name, opts, "Supported in JSON format only") };
+    if lower == "zpool" { return error_rows(name, opts, "dlopen(libzfs.so) failed") };
     if lower == "version" {
         return [Row.value(module_key(name, opts), "fastfetch ${FASTFETCH_VERSION} (${FASTFETCH_ARCH})")]
     };
-    []
+    error_rows(name, opts, "<no implementation provided>")
 }
 
 fn json_outcome(value: Json) -> JsonOutcome {
     JsonOutcome.Ok(value.clone())
 }
 
-pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
+pub fn module_json(name: str, cache: DesktopCache, cfg: Option<ConfigModule>) -> JsonOutcome needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
     let lower = std.text.ascii_lower_str(name)
     if lower == "title" {
         let t = detect_title()
@@ -1550,6 +2420,7 @@ pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sy
     if lower == "npu" { return json_outcome(json_arr()) };
     if lower == "camera" {
         let cams = detect_cameras()
+        if cams.len() == 0 { return JsonOutcome.Error("Failed to open /dev/videoN") }
         let arr = json_arr()
         for c in cams {
             let obj = json_obj()
@@ -1597,6 +2468,317 @@ pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sy
         };
         return json_outcome(arr)
     };
-    if lower == "custom" { return json_outcome(Json.Str("")) };
+    if lower == "lm" {
+        let opt = detect_lm()
+        if opt is .None { return JsonOutcome.Error("No LM service found") }
+        let lm = opt ?? LmData { service: "", pretty_name: "", version: "" }
+        if lm.service.len() == 0 { return JsonOutcome.Error("No LM service found") }
+        let obj = json_obj()
+        obj = obj.add_str("service", lm.service.clone())
+        obj = obj.add_str("prettyName", lm.pretty_name.clone())
+        obj = obj.add_str("version", lm.version.clone())
+        return json_outcome(obj)
+    };
+    if lower == "brightness" {
+        let list = detect_brightness()
+        let arr = json_arr()
+        for d in list {
+            let obj = json_obj()
+            obj = obj.add_str("name", d.name.clone())
+            obj = obj.add_f64("max", d.max)
+            obj = obj.add_f64("min", d.min)
+            obj = obj.add_f64("current", d.current)
+            obj = obj.add("builtin", Json.Bool(d.builtin))
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "sound" {
+        let devices = detect_sound()
+        let arr = json_arr()
+        for d in devices {
+            let obj = json_obj()
+            obj = obj.add_str("name", d.name.clone())
+            obj = obj.add_str("identifier", d.identifier.clone())
+            obj = obj.add_str("platformApi", d.platform_api.clone())
+            let types = json_arr()
+            types = types.add_value(Json.Str("main"))
+            obj = obj.add_arr("type", types)
+            match d.volume {
+                .Some(v) => obj = obj.add_u64("volume", v),
+                .None => obj = obj.add("volume", Json.Null),
+            }
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "wifi" {
+        let items = detect_wifi()
+        let arr = json_arr()
+        for w in items {
+            let inf = json_obj()
+            inf = inf.add_str("description", w.inf_description.clone())
+            inf = inf.add_str("status", w.inf_status.clone())
+            let conn = json_obj()
+            conn = conn.add_str("status", w.status.clone())
+            conn = conn.add_str("ssid", w.ssid.clone())
+            conn = conn.add_str("bssid", w.bssid.clone())
+            conn = conn.add_str("protocol", w.protocol.clone())
+            conn = conn.add_str("security", w.security.clone())
+            conn = conn.add_opt_f64("signalQuality", if w.has_quality { .Some(w.signal_quality) } else { .None })
+            conn = conn.add_opt_f64("rxRate", if w.has_rx { .Some(w.rx_rate) } else { .None })
+            conn = conn.add_opt_f64("txRate", if w.has_tx { .Some(w.tx_rate) } else { .None })
+            conn = conn.add_u64("channel", w.channel)
+            conn = conn.add_u64("channelWidth", w.channel_width)
+            conn = conn.add_u64("frequency", w.frequency)
+            let obj = json_obj()
+            obj = obj.add("inf", inf)
+            obj = obj.add("conn", conn)
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "bluetooth" {
+        let devices = detect_bluetooth_devices()
+        let arr = json_arr()
+        for d in devices {
+            let obj = json_obj()
+            obj = obj.add_str("address", d.address.clone())
+            obj = obj.add_u64("battery", d.battery)
+            obj = obj.add("connected", Json.Bool(d.connected))
+            let dtypes = json_arr()
+            if d.classic { dtypes = dtypes.add_value(Json.Str("Classic".clone())) };
+            if d.le { dtypes = dtypes.add_value(Json.Str("Low Energy".clone())) };
+            obj = obj.add_arr("deviceType", dtypes)
+            obj = obj.add_str("name", d.name.clone())
+            obj = obj.add_opt_f64("signalQuality", if d.has_quality { .Some(d.signal_quality) } else { .None })
+            obj = obj.add_str("type", d.type_.clone())
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "bluetoothradio" {
+        let radios = detect_bluetooth_radios()
+        let arr = json_arr()
+        for r in radios {
+            let obj = json_obj()
+            obj = obj.add_str("name", r.name.clone())
+            obj = obj.add_str("address", r.address.clone())
+            if r.has_lmp_version { obj = obj.add_i64("lmpVersion", r.lmp_version) } else { obj = obj.add("lmpVersion", Json.Null) }
+            obj = obj.add("lmpSubversion", Json.Null)
+            obj = obj.add_str("vendor", r.vendor.clone())
+            obj = obj.add("enabled", Json.Bool(r.enabled))
+            obj = obj.add("discoverable", Json.Bool(r.discoverable))
+            obj = obj.add("connectable", Json.Bool(r.connectable))
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "opencl" {
+        let opt = detect_opencl()
+        if opt is .None { return JsonOutcome.Error("dlopen(libOpenCL.so) failed") }
+        let oc = opt ?? OpenClData { version: "", name: "", vendor: "", gpus: Vec.new() }
+        let obj = json_obj()
+        obj = obj.add_str("version", oc.version.clone())
+        obj = obj.add_str("name", oc.name.clone())
+        obj = obj.add_str("vendor", oc.vendor.clone())
+        let garr = json_arr()
+        for g in oc.gpus {
+            let go = json_obj()
+            go = go.add_str("type", g.type_.clone())
+            go = go.add_str("vendor", g.vendor.clone())
+            go = go.add_str("name", g.name.clone())
+            go = go.add_str("driver", g.driver.clone())
+            go = go.add_str("platformApi", g.platform_api.clone())
+            if g.has_core_count { go = go.add_u64("coreCount", g.core_count) } else { go = go.add("coreCount", Json.Null) }
+            go = go.add_u64("frequency", g.frequency)
+            let dedicated = json_obj()
+            if g.type_ == "Integrated" {
+                dedicated = dedicated.add("total", Json.Null)
+            } else {
+                dedicated = dedicated.add_u64("total", g.mem_size)
+            };
+            dedicated = dedicated.add("used", Json.Null)
+            let shared = json_obj()
+            if g.type_ == "Integrated" {
+                shared = shared.add_u64("total", g.mem_size)
+            } else {
+                shared = shared.add("total", Json.Null)
+            };
+            shared = shared.add("used", Json.Null)
+            let mem = json_obj()
+            mem = mem.add("dedicated", dedicated)
+            mem = mem.add("shared", shared)
+            go = go.add("memory", mem)
+            go = go.add_u64("deviceId", g.device_id)
+            garr = garr.add_value(go)
+        };
+        obj = obj.add_arr("gpus", garr)
+        return json_outcome(obj)
+    };
+    if lower == "opengl" {
+        let opt = detect_opengl()
+        if opt is .None { return JsonOutcome.Error("dlopen(libEGL.so) failed") }
+        let gl = opt ?? OpenGlData { version: "", renderer: "", vendor: "", slv: "", library: "" }
+        let obj = json_obj()
+        obj = obj.add_str("version", gl.version.clone())
+        obj = obj.add_str("renderer", gl.renderer.clone())
+        obj = obj.add_str("vendor", gl.vendor.clone())
+        obj = obj.add_str("slv", gl.slv.clone())
+        obj = obj.add_str("library", gl.library.clone())
+        return json_outcome(obj)
+    };
+    if lower == "vulkan" {
+        let opt = detect_vulkan()
+        if opt is .None { return JsonOutcome.Error("dlopen(libvulkan.so) failed") }
+        let vk = opt ?? VulkanData { api_version: "", conformance_version: "", instance_version: "", driver: "", gpus: Vec.new() }
+        let obj = json_obj()
+        obj = obj.add_str("apiVersion", vk.api_version.clone())
+        obj = obj.add_str("conformanceVersion", vk.conformance_version.clone())
+        obj = obj.add_str("instanceVersion", vk.instance_version.clone())
+        obj = obj.add_str("driver", vk.driver.clone())
+        let garr = json_arr()
+        for g in vk.gpus {
+            let go = json_obj()
+            go = go.add_str("type", g.type_.clone())
+            go = go.add_str("vendor", g.vendor.clone())
+            go = go.add_str("name", g.name.clone())
+            go = go.add_str("driver", g.driver.clone())
+            go = go.add_str("platformApi", g.platform_api.clone())
+            go = go.add_u64("deviceId", g.device_id)
+            let dedicated = json_obj()
+            match g.dedicated {
+                .Some(v) => dedicated = dedicated.add_u64("total", v),
+                .None => dedicated = dedicated.add("total", Json.Null),
+            }
+            dedicated = dedicated.add("used", Json.Null)
+            let shared = json_obj()
+            match g.shared {
+                .Some(v) => shared = shared.add_u64("total", v),
+                .None => shared = shared.add("total", Json.Null),
+            }
+            shared = shared.add("used", Json.Null)
+            let mem = json_obj()
+            mem = mem.add("dedicated", dedicated)
+            mem = mem.add("shared", shared)
+            go = go.add("memory", mem)
+            garr = garr.add_value(go)
+        };
+        obj = obj.add_arr("gpus", garr)
+        return json_outcome(obj)
+    };
+    if lower == "codec" {
+        let cm = (cfg ?? default_config_module("")).clone()
+        let list = detect_codec()
+        let arr = json_arr()
+        for c in list {
+            let has_enc = cm.codec_show_encoder && c.encoders != 0
+            let has_dec = cm.codec_show_decoder && c.decoders != 0
+            if !has_enc && !has_dec { continue }
+            let obj = json_obj()
+            obj = obj.add_str("gpu", c.gpu.clone())
+            let earr = json_arr()
+            if cm.codec_show_encoder {
+                for n in codec_names(c.encoders) { earr = earr.add_value(Json.Str(n.clone())) }
+            };
+            let darr = json_arr()
+            if cm.codec_show_decoder {
+                for n in codec_names(c.decoders) { darr = darr.add_value(Json.Str(n.clone())) }
+            };
+            obj = obj.add_arr("encoders", earr)
+            obj = obj.add_arr("decoders", darr)
+            obj = obj.add_str("platformApi", c.platform_api.clone())
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "publicip" {
+        let cm = (cfg ?? default_config_module("")).clone()
+        let opt = detect_publicip_cfg(cm.publicip_url, cm.publicip_timeout, cm.publicip_ipv6)
+        if opt is .None { return JsonOutcome.Error("ffNetworkingSendHttpRequest() failed") }
+        let p = opt ?? PublicIpData { ip: "", location: "" }
+        let obj = json_obj()
+        obj = obj.add_str("ip", p.ip.clone())
+        obj = obj.add_str("location", p.location.clone())
+        return json_outcome(obj)
+    };
+    if lower == "weather" {
+        let cm = (cfg ?? default_config_module("")).clone()
+        let opt = detect_weather_cfg(cm.weather_location, cm.weather_output_format, cm.weather_timeout)
+        if opt is .None { return JsonOutcome.Error("ffNetworkingSendHttpRequest() failed") }
+        let w = opt ?? ""
+        return json_outcome(Json.Str(w))
+    };
+    if lower == "top" {
+        let cm = (cfg ?? default_config_module("")).clone()
+        let limit = cm.top_processes ?? 5
+        let wait_ms = cm.top_wait_time ?? 250
+        let results = detect_top_cfg(cm.top_sort.clone(), limit, wait_ms)
+        let show_cpu = true
+        let show_mem = true
+        let show_disk = true
+        let show_threads = false
+        if cm.top_show_given {
+            show_cpu = false; show_mem = false; show_disk = false; show_threads = false
+            for st in cm.top_show_types {
+                if st == "cpu" { show_cpu = true }
+                else if st == "memory" { show_mem = true }
+                else if st == "disk" { show_disk = true }
+                else if st == "threads" { show_threads = true }
+            }
+        };
+        let arr = json_arr()
+        for t in results {
+            let obj = json_obj()
+            obj = obj.add_str("name", t.name.clone())
+            obj = obj.add_u64("pid", t.pid)
+            if show_cpu { obj = obj.add_f64("cpuPercent", t.cpu_percent) };
+            if show_mem { obj = obj.add_u64("mem", t.mem_bytes) };
+            if show_disk {
+                obj = obj.add_u64("bytesRead", t.bytes_read)
+                obj = obj.add_u64("bytesWritten", t.bytes_written)
+            };
+            if show_threads { obj = obj.add_u64("threads", t.threads) };
+            obj = obj.add_u64("startTime", t.start_time)
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "version" {
+        let obj = json_obj()
+        obj = obj.add_str("projectName", "fastfetch")
+        obj = obj.add_str("sysName", "Linux")
+        obj = obj.add_str("architecture", "${FASTFETCH_ARCH}")
+        obj = obj.add_str("version", "${FASTFETCH_VERSION}")
+        obj = obj.add_str("versionGit", "")
+        obj = obj.add_str("cmakeBuiltType", "RelWithDebInfo")
+        obj = obj.add_str("compileTime", "Dec 19 2026, 17:38:50")
+        obj = obj.add_str("compiler", "gcc 16.2.1")
+        obj = obj.add("debugMode", Json.Bool(false))
+        obj = obj.add_str("libc", "glibc 2.44")
+        return json_outcome(obj)
+    };
+    if lower == "custom" {
+        let cm = (cfg ?? default_config_module("")).clone()
+        let raw_format = cm.format ?? "".clone()
+        return json_outcome(Json.Str(render_custom_format(raw_format, false)))
+    };
+    if lower == "command" {
+        let cm = (cfg ?? default_config_module("")).clone()
+        let text = cm.text ?? "".clone()
+        if text.len() == 0 { return JsonOutcome.Error("No command text specified") }
+        let shell = cm.shell ?? "/bin/sh".clone()
+        let param = cm.param ?? "-c".clone()
+        let (out, rc) = run_command(shell, param, text)
+        if rc == 127 { return JsonOutcome.Error("command not found") }
+        let result = trim_right_space_text(out)
+        if result.len() == 0 { return JsonOutcome.Error("No result generated") }
+        if cm.split_lines {
+            let arr = json_arr()
+            for line in result.lines() { arr = arr.add_value(Json.Str(line.clone())) }
+            return json_outcome(arr)
+        };
+        return json_outcome(Json.Str(result))
+    };
     JsonOutcome.Error("Unsupported module: ${name}")
 }

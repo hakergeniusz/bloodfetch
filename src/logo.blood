@@ -1,6 +1,11 @@
 namespace bloodfetch
 pub struct Logo {
     pub lines: Vec<str>
+    pub colored_lines: Vec<str> = []
+    pub key_color: str = ""
+    pub title_color: str = ""
+    pub source_name: str = ""
+    pub raw_lines: bool = false
 }
 
 pub fn arch_logo() -> Logo {
@@ -183,7 +188,26 @@ fn logo_from_ffi(name: str) -> Option<Logo> needs { Gio, std.mem.Arena } {
     for line in text.split("\n") {
         lines.push(line.clone())
     };
-    .Some(Logo { lines })
+    let colored: Vec<str> = Vec.new()
+    let key_color = "".clone()
+    let title_color = "".clone()
+    let ctext = logo_color_lookup(name)
+    if ctext.len() > 0 {
+        let first_nl = try { ctext.find("\n")? } catch { std.NotFound { .. } => ctext.len() }
+        let head = ctext[0..first_nl].clone()
+        let hp = head.split("\t")
+        if hp.len() >= 2 {
+            key_color = hp[0].clone()
+            title_color = hp[1].clone()
+        };
+        if first_nl < ctext.len() {
+            let body = ctext[first_nl + 1..ctext.len()].clone()
+            for line in body.split("\n") {
+                colored.push(line.clone())
+            }
+        }
+    };
+    .Some(Logo { lines, colored_lines: colored, key_color, title_color, source_name: name.trim().clone() })
 }
 
 pub fn logo_for(os_id: str, os_name: str) -> Logo needs { Gio, std.mem.Arena } {
@@ -230,4 +254,226 @@ pub fn logo_width(logo: Logo) -> u64 {
         if w > width { width = w }
     };
     width
+}
+
+
+pub fn try_logo_by_name(name: str) -> Option<Logo> needs { Gio, std.mem.Arena } {
+    logo_from_ffi(name.trim())
+}
+
+pub fn print_logos_text() -> str needs { Gio, std.mem.Arena } {
+    let out = ""
+    let list = logos_text()
+    let started = false
+    for line in list.lines() {
+        if line.starts_with("Custom logos:") { break }
+        if line.starts_with("Builtin logos:") { started = true; continue }
+        if !started || line.len() == 0 { continue }
+        let q1 = try { line.find("\"")? } catch { std.NotFound { .. } => continue }
+        let rest = line[q1 + 1..line.len()].clone()
+        let q2 = try { rest.find("\"")? } catch { std.NotFound { .. } => continue }
+        let name = rest[0..q2].clone()
+        let art = logo_lookup(name)
+        if art.len() > 0 { out = "${out}${name}:\n${art}\n" }
+    };
+    out
+}
+
+
+fn logo_color_escape(code: str) -> str {
+    if code.len() > 0 && code.byte(0) == 0x1b { return code.clone() }
+    "\x1b[${code}m"
+}
+
+pub fn recolor_logo(lg: Logo, overrides: Vec<(u64, str)>, bright: bool) -> Logo needs { Gio, std.mem.Arena } {
+    if lg.source_name.len() == 0 || overrides.len() == 0 { return lg.clone() }
+    let payload = logo_template_lookup(lg.source_name)
+    if payload.len() == 0 { return lg.clone() }
+    let nl_opt: Option<u64> = try { .Some(payload.find("\n")?) } catch { std.NotFound { .. } => .None }
+    if nl_opt is .None { return lg.clone() }
+    let nl = nl_opt ?? 0
+    let header_slice = payload[0..nl].clone()
+    let header = header_slice.split("\t")
+    let palette: Vec<str> = ["", "", "", "", "", "", "", "", ""]
+    for i in 1..header.len() {
+        if i - 1 < 9 { palette[i - 1] = header[i].clone() }
+    };
+    for pair in overrides {
+        if pair.0 < 9 { palette[pair.0] = pair.1.clone() }
+    };
+    let body = payload[nl + 1..payload.len()].clone()
+    let raw_lines = body.split("\n")
+    let colored: Vec<str> = Vec.new()
+    let carry = palette[0].clone()
+    for raw in raw_lines {
+        if raw.len() == 0 { colored.push("".clone()); continue }
+        let current = carry.clone()
+        let text: std.bytes.Bytes = std.bytes.Bytes.new()
+        let segs: Vec<(str, str)> = Vec.new()
+        let tail_event = false
+        let i: u64 = 0
+        while i < raw.len() {
+            let c = raw.byte(i)
+            if c == '\t' {
+                text.push_str("    ")
+                i += 1
+                continue
+            };
+            if c == '$' && i + 1 < raw.len() {
+                let nxt = raw.byte(i + 1)
+                if nxt == '$' {
+                    text.push_byte('$')
+                    i += 2
+                    continue
+                } else if nxt >= '1' && nxt <= '9' {
+                    segs.push((text.to_str() ?? "", current.clone()))
+                    text.clear()
+                    let slot = (nxt - '1').to_u64()
+                    if slot < 9 { current = palette[slot].clone() } else { current = "".clone() }
+                    carry = current.clone()
+                    tail_event = true
+                    i += 2
+                    continue
+                } else {
+                    text.push_byte('$')
+                    i += 1
+                    continue
+                }
+            };
+            if c == 0x1b && i + 1 < raw.len() && raw.byte(i + 1) == '[' {
+                let j = i + 2
+                while j < raw.len() {
+                    let b = raw.byte(j)
+                    if (b >= '0' && b <= '9') || b == ';' { j += 1 } else { break }
+                };
+                if j < raw.len() {
+                    let esc = raw[i..j + 1].clone()
+                    segs.push((text.to_str() ?? "", current.clone()))
+                    text.clear()
+                    current = esc.clone()
+                    if esc.byte(esc.len() - 1) == 'm' { carry = current.clone() }
+                    tail_event = true
+                    i = j + 1
+                    continue
+                }
+            };
+            text.push_byte(c)
+            i += 1
+        };
+        if text.len() > 0 || tail_event {
+            segs.push((text.to_str() ?? "", current.clone()))
+        };
+        if segs.len() == 0 { colored.push("".clone()); continue };
+        let out = if bright { "\x1b[1m".clone() } else { "".clone() }
+        for si in 0..segs.len() {
+            let seg = segs[si]
+            let esc = logo_color_escape(seg.1)
+            if si == 0 {
+                out = "${out}${esc}${seg.0}"
+            } else {
+                out = "${out}${esc}${seg.0}"
+            }
+        };
+        out = "${out}\x1b[m"
+        colored.push(out)
+    };
+    let lg_out = lg.clone()
+    lg_out.colored_lines = colored
+    lg_out
+}
+
+
+pub fn logo_template_palette(name: str) -> Vec<str> needs { Gio, std.mem.Arena } {
+    let palette: Vec<str> = ["", "", "", "", "", "", "", "", ""]
+    let payload = logo_template_lookup(name)
+    if payload.len() == 0 { return palette }
+    let nl = try { payload.find("\n")? } catch { std.NotFound { .. } => return palette }
+    let header_slice = payload[0..nl].clone()
+    let header = header_slice.split("\t")
+    for i in 1..header.len() {
+        if i - 1 < 9 { palette[i - 1] = header[i].clone() }
+    };
+    palette
+}
+
+pub fn parse_logo_pipe_lines(art: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for raw in art.split("\n") {
+        let line = ""
+        let i: u64 = 0
+        while i < raw.len() {
+            let c = raw.byte(i)
+            if c == '\t' { line = "${line}    "; i += 1; continue };
+            if c == '$' && i + 1 < raw.len() {
+                if raw.byte(i + 1) == '$' { line = "${line}$"; i += 2; continue };
+                i += 2;
+                continue
+            };
+            line = "${line}${raw[i..i + 1]}"
+            i += 1
+        };
+        out.push(line)
+    };
+    out
+}
+
+pub fn parse_logo_colored_lines(art: str, palette: Vec<str>, bright: bool) -> Vec<str> {
+    let colored: Vec<str> = Vec.new()
+    let carry = if palette.len() > 0 { palette[0].clone() } else { "".clone() }
+    for raw in art.split("\n") {
+        if raw.len() == 0 { colored.push("".clone()); continue }
+        let current = carry.clone()
+        let text: std.bytes.Bytes = std.bytes.Bytes.new()
+        let segs: Vec<(str, str)> = Vec.new()
+        let tail_event = false
+        let i: u64 = 0
+        while i < raw.len() {
+            let c = raw.byte(i)
+            if c == '\t' { text.push_str("    "); i += 1; continue };
+            if c == '$' && i + 1 < raw.len() {
+                let nxt = raw.byte(i + 1)
+                if nxt == '$' { text.push_byte('$'); i += 2; continue }
+                else if nxt >= '1' && nxt <= '9' {
+                    segs.push((text.to_str() ?? "", current.clone()))
+                    text.clear()
+                    let slot = (nxt - '1').to_u64()
+                    if slot < palette.len() { current = palette[slot].clone() } else { current = "".clone() }
+                    carry = current.clone()
+                    tail_event = true
+                    i += 2
+                    continue
+                } else { text.push_byte('$'); i += 1; continue }
+            };
+            if c == 0x1b && i + 1 < raw.len() && raw.byte(i + 1) == '[' {
+                let j = i + 2
+                while j < raw.len() {
+                    let b = raw.byte(j)
+                    if (b >= '0' && b <= '9') || b == ';' { j += 1 } else { break }
+                };
+                if j < raw.len() {
+                    let esc = raw[i..j + 1].clone()
+                    segs.push((text.to_str() ?? "", current.clone()))
+                    text.clear()
+                    current = esc.clone()
+                    if esc.byte(esc.len() - 1) == 'm' { carry = current.clone() }
+                    tail_event = true
+                    i = j + 1
+                    continue
+                }
+            };
+            text.push_byte(c)
+            i += 1
+        };
+        if text.len() > 0 || tail_event { segs.push((text.to_str() ?? "", current.clone())) };
+        if segs.len() == 0 { colored.push("".clone()); continue };
+        let out = if bright { "\x1b[1m".clone() } else { "".clone() }
+        for si in 0..segs.len() {
+            let seg = segs[si]
+            let esc = logo_color_escape(seg.1)
+            out = "${out}${esc}${seg.0}"
+        };
+        out = "${out}\x1b[m"
+        colored.push(out)
+    };
+    colored
 }

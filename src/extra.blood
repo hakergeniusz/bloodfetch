@@ -967,3 +967,1144 @@ pub fn detect_cameras() -> Vec<CameraData> needs { Gio } {
     };
     out
 }
+
+// ---- LM ----
+pub struct LmData {
+    pub service: str
+    pub pretty_name: str
+    pub version: str
+}
+
+fn lm_pretty(service: str) -> str {
+    let lower = std.text.ascii_lower_str(service)
+    if lower == "atrium" { return "Atrium" }
+    if lower == "cdm" { return "CDM" }
+    if lower == "entrance" { return "Entrance" }
+    if lower == "greetd" { return "greetd" }
+    if lower == "lemurs" { return "Lemurs" }
+    if lower == "lightdm" { return "LightDM" }
+    if lower == "lxdm" { return "LXDM" }
+    if lower == "ly" { return "Ly" }
+    if lower == "plasmalogin" { return "Plasma Login" }
+    if lower == "sddm" { return "SDDM" }
+    if lower == "slim" { return "SLiM" }
+    if lower == "tbsm" { return "TBSM" }
+    if lower == "xdm" { return "XDM" }
+    if lower == "xenodm" { return "Xenodm" }
+    if lower.starts_with("gdm") { return "GDM" }
+    service.clone()
+}
+
+pub fn detect_lm() -> Option<LmData> needs { std.sys.Fs, std.sys.Env, std.mem.Arena, Native, Gio } {
+    let service = ""
+    let sid = env_or_empty("XDG_SESSION_ID")
+    if sid.len() > 0 {
+        let content = read_optional("/run/systemd/sessions/${sid}")
+        for line in content.lines() {
+            if line.starts_with("SERVICE=") {
+                service = line[8..line.len()].trim().clone()
+                break
+            }
+        }
+    };
+    if service.len() == 0 {
+        let uid = current_uid().to_u64()
+        let users = read_optional("/run/systemd/users/${uid}")
+        let display = ""
+        for line in users.lines() {
+            if line.starts_with("DISPLAY=") {
+                display = line[8..line.len()].trim().clone()
+                break
+            }
+        };
+        if display.len() > 0 {
+            let content = read_optional("/run/systemd/sessions/${display}")
+            for line in content.lines() {
+                if line.starts_with("SERVICE=") {
+                    service = line[8..line.len()].trim().clone()
+                    break
+                }
+            }
+        }
+    };
+    if service.len() == 0 { return .None }
+    let pretty = lm_pretty(service)
+    let version = ""
+    if service.starts_with("gdm") {
+        let out = run_cmd("gdm3 --version 2>/dev/null || gdm --version 2>/dev/null").trim().clone()
+        for line in out.lines() {
+            let sp = try { line.find(" ")? } catch { std.NotFound { .. } => continue }
+            version = line[sp + 1..line.len()].trim().clone()
+            break
+        }
+    } else if service.starts_with("sshd") {
+        let out = run_cmd("sshd -V 2>&1").trim().clone()
+        for line in out.lines() {
+            let comma = try { line.find(",")? } catch { std.NotFound { .. } => line.len() }
+            let head = line[0..comma]
+            let under = try { head.find("_")? } catch { std.NotFound { .. } => continue }
+            version = head[under + 1..head.len()].trim().clone()
+            break
+        }
+    } else if service.starts_with("lightdm") {
+        let out = run_cmd("lightdm --version 2>&1").trim().clone()
+        let sp = try { out.find(" ")? } catch { std.NotFound { .. } => out.len() }
+        if sp < out.len() { version = out[sp + 1..out.len()].trim().clone() }
+    } else if service.starts_with("xfwm") {
+        let out = run_cmd("xfwm4 --version 2>/dev/null").trim().clone()
+        let idx = try { out.find("version ")? } catch { std.NotFound { .. } => out.len() }
+        if idx < out.len() {
+            let rest = out[idx + 8..out.len()].trim().clone()
+            let sp = try { rest.find(" ")? } catch { std.NotFound { .. } => rest.len() }
+            version = rest[0..sp].trim().clone()
+        }
+    };
+    .Some(LmData { service, pretty_name: pretty, version })
+}
+
+// ---- Brightness ----
+pub struct BrightnessData {
+    pub name: str
+    pub current: f64
+    pub max: f64
+    pub min: f64
+    pub builtin: bool
+}
+
+fn parse_f64_extra(text: str) -> f64 {
+    try { std.num.parse_f64(text.trim())? } catch { std.Malformed { .. } => 0.0 }
+}
+
+pub fn detect_brightness_cfg(allow_ddcci: bool) -> Vec<BrightnessData> needs { Gio, std.mem.Arena } {
+    let out: Vec<BrightnessData> = Vec.new()
+    set_ddcci_enabled(allow_ddcci)
+    let text = brightness_info()
+    if text.len() == 0 { return out }
+    for line in text.lines() {
+        if line.len() == 0 { continue }
+        let p = line.split("\t")
+        if p.len() < 6 || p[0] != "B" { continue }
+        out.push(BrightnessData {
+            name: p[1].clone(),
+            current: parse_f64_extra(p[2]),
+            max: parse_f64_extra(p[3]),
+            min: parse_f64_extra(p[4]),
+            builtin: p[5] == "1",
+        })
+    };
+    out
+}
+
+pub fn detect_brightness() -> Vec<BrightnessData> needs { Gio, std.mem.Arena } {
+    detect_brightness_cfg(true)
+}
+
+// ---- Sound ----
+pub struct SoundData {
+    pub name: str
+    pub identifier: str
+    pub platform_api: str
+    pub volume: Option<u64>,
+}
+
+pub fn detect_sound() -> Vec<SoundData> needs { Gio, std.mem.Arena } {
+    let out: Vec<SoundData> = Vec.new()
+    let info = run_cmd("pactl info 2>/dev/null")
+    if info.len() == 0 { return out }
+    let server_name = ""
+    let default_sink = ""
+    for line in info.lines() {
+        if line.starts_with("Server Name:") {
+            server_name = line[12..line.len()].trim().clone()
+        } else if line.starts_with("Default Sink:") {
+            default_sink = line[13..line.len()].trim().clone()
+        }
+    };
+    if default_sink.len() == 0 { return out }
+    let platform_api = if server_name.len() > 0 {
+        let idx = try { server_name.find("(on ")? } catch { std.NotFound { .. } => server_name.len() }
+        if idx < server_name.len() {
+            let rest = server_name[idx + 4..server_name.len()].trim().clone()
+            let close = try { rest.find(")")? } catch { std.NotFound { .. } => rest.len() }
+            rest[0..close].trim().clone()
+        } else {
+            server_name.clone()
+        }
+    } else { "" };
+    let sinks = run_cmd("pactl list sinks 2>/dev/null")
+    let name = ""
+    let desc = ""
+    let volume_pct: u64 = 0
+    let mute = false
+    let in_default = false
+    for raw_line in sinks.lines() {
+        let line = raw_line.trim()
+        if line.starts_with("Name:") {
+            let v = line[5..line.len()].trim().clone()
+            if v == default_sink {
+                in_default = true
+                name = v
+            } else {
+                in_default = false
+            }
+            continue
+        };
+        if !in_default { continue };
+        if line.starts_with("Description:") {
+            desc = line[12..line.len()].trim().clone()
+        } else if line.starts_with("Mute:") {
+            mute = line[5..line.len()].trim() == "yes"
+        } else if line.starts_with("Volume:") {
+            let rest = line[7..line.len()].clone()
+            let parts = rest.split("/")
+            if parts.len() >= 2 {
+                let after = parts[1].trim().clone()
+                let pct_end = try { after.find("%")? } catch { std.NotFound { .. } => after.len() }
+                volume_pct = parse_u64_extra(after[0..pct_end].trim())
+            }
+        }
+    };
+    if name.len() == 0 { return out }
+    out.push(SoundData {
+        name: if desc.len() > 0 { desc } else { name.clone() },
+        identifier: name,
+        platform_api,
+        volume: if mute { .Some(0) } else { .Some(volume_pct) },
+    });
+    out
+}
+
+// ---- Wifi ----
+pub struct WifiData {
+    pub inf_description: str
+    pub inf_status: str
+    pub status: str
+    pub ssid: str
+    pub bssid: str
+    pub protocol: str
+    pub security: str
+    pub has_quality: bool
+    pub signal_quality: f64
+    pub has_rx: bool
+    pub rx_rate: f64
+    pub has_tx: bool
+    pub tx_rate: f64
+    pub channel: u64
+    pub channel_width: u64
+    pub frequency: u64
+}
+
+pub fn detect_wifi() -> Vec<WifiData> needs { Gio, std.mem.Arena } {
+    let out: Vec<WifiData> = Vec.new()
+    let text = wifi_info()
+    if text.len() == 0 { return out }
+    for line in text.lines() {
+        if line.len() == 0 { continue }
+        let p = line.split("\t")
+        if p.len() < 14 || p[0] != "W" { continue }
+        out.push(WifiData {
+            inf_description: p[1].clone(),
+            inf_status: p[2].clone(),
+            status: p[3].clone(),
+            ssid: p[4].clone(),
+            bssid: p[5].clone(),
+            protocol: p[6].clone(),
+            security: p[7].clone(),
+            has_quality: p[8] != "-",
+            signal_quality: parse_f64_extra(p[8]),
+            has_rx: p[9] != "-",
+            rx_rate: parse_f64_extra(p[9]),
+            has_tx: p[10] != "-",
+            tx_rate: parse_f64_extra(p[10]),
+            channel: parse_u64_extra(p[11]),
+            channel_width: parse_u64_extra(p[12]),
+            frequency: parse_u64_extra(p[13]),
+        })
+    };
+    out
+}
+
+// ---- BluetoothRadio ----
+pub struct BluetoothRadioData {
+    pub name: str
+    pub address: str
+    pub lmp_version: i64
+    pub has_lmp_version: bool
+    pub vendor: str
+    pub enabled: bool
+    pub discoverable: bool
+    pub connectable: bool
+}
+
+fn bt_vendor_name(id: u64) -> str {
+    if id == 0 { return "Ericsson" }
+    if id == 1 { return "Nokia" }
+    if id == 2 { return "Intel" }
+    if id == 3 { return "IBM" }
+    if id == 4 { return "Toshiba" }
+    if id == 5 { return "3Com" }
+    if id == 6 { return "Microsoft" }
+    if id == 7 { return "Lucent" }
+    if id == 8 { return "Motorola" }
+    if id == 9 { return "Infineon" }
+    if id == 10 { return "CSR" }
+    if id == 11 { return "Silicon-Wave" }
+    if id == 12 { return "Digi-Answer" }
+    if id == 13 { return "Ti" }
+    if id == 14 { return "Parthus" }
+    if id == 15 { return "Broadcom" }
+    if id == 16 { return "Mitel" }
+    if id == 17 { return "Widcomm" }
+    if id == 18 { return "Zeevo" }
+    if id == 19 { return "Atmel" }
+    if id == 20 { return "Mitsubishi" }
+    if id == 21 { return "RTX Telecom" }
+    if id == 22 { return "KC Technology" }
+    if id == 23 { return "Newlogic" }
+    if id == 24 { return "Transilica" }
+    if id == 25 { return "Rohde-Schwarz" }
+    if id == 26 { return "TTPCom" }
+    if id == 27 { return "Signia" }
+    if id == 28 { return "Conexant" }
+    if id == 29 { return "Qualcomm" }
+    if id == 30 { return "Inventel" }
+    if id == 31 { return "AVM Berlin" }
+    if id == 32 { return "BandSpeed" }
+    if id == 33 { return "Mansella" }
+    if id == 34 { return "NEC" }
+    if id == 35 { return "Wave Plus Technology" }
+    if id == 36 { return "Alcatel" }
+    if id == 37 { return "Philips Semiconductor" }
+    if id == 38 { return "C Technologies" }
+    if id == 39 { return "Open Interface" }
+    if id == 40 { return "RF Micro Devices" }
+    if id == 41 { return "Hitachi" }
+    if id == 42 { return "Symbol Technologies" }
+    if id == 43 { return "Tenovis" }
+    if id == 44 { return "Macronix International" }
+    if id == 72 { return "Marvell" }
+    if id == 76 { return "Apple" }
+    if id == 89 { return "Nordic Semiconductor" }
+    if id == 283 { return "Aruba Networks" }
+    if id == 65535 { return "Internal Use" }
+    "Unknown"
+}
+
+pub fn bt_lmp_version_str(version: i64) -> Option<str> {
+    if version == 0 { return .Some("1.0b") }
+    if version == 1 { return .Some("1.1") }
+    if version == 2 { return .Some("1.2") }
+    if version == 3 { return .Some("2.0") }
+    if version == 4 { return .Some("2.1") }
+    if version == 5 { return .Some("3.0") }
+    if version == 6 { return .Some("4.0") }
+    if version == 7 { return .Some("4.1") }
+    if version == 8 { return .Some("4.2") }
+    if version == 9 { return .Some("5.0") }
+    if version == 10 { return .Some("5.1") }
+    if version == 11 { return .Some("5.2") }
+    if version == 12 { return .Some("5.3") }
+    if version == 13 { return .Some("5.4") }
+    if version == 14 { return .Some("6.0") }
+    if version == 15 { return .Some("6.1") }
+    if version == 16 { return .Some("6.2") }
+    if version == 17 { return .Some("6.3") }
+    .None
+}
+
+pub fn detect_bluetooth_radios() -> Vec<BluetoothRadioData> needs { std.sys.Fs, Gio, std.mem.Arena } {
+    let out: Vec<BluetoothRadioData> = Vec.new()
+    if !(try { std.sys.Fs.exists("/sys/class/bluetooth")? } catch { std.sys.IoError { .. } => false }) { return out }
+    let text = run_cmd("LC_ALL=C bluetoothctl show 2>/dev/null")
+    if text.len() == 0 { return out }
+    let name = ""
+    let alias = ""
+    let address = ""
+    let vendor = "Unknown".clone()
+    let lmp: i64 = -2147483648
+    let has_lmp = false
+    let enabled = false
+    let discoverable = false
+    let connectable = false
+    let found = false
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.starts_with("Controller ") {
+            if found {
+                out.push(BluetoothRadioData { name: if alias.len() > 0 { alias.clone() } else { name.clone() }, address: address.clone(), lmp_version: lmp, has_lmp_version: has_lmp, vendor: vendor.clone(), enabled, discoverable, connectable })
+                name = ""; alias = ""; address = ""; vendor = "Unknown".clone(); lmp = -2147483648; has_lmp = false; enabled = false; discoverable = false; connectable = false
+            };
+            found = true
+            let toks = whitespace_tokens(line)
+            if toks.len() >= 2 { address = toks[1].clone() }
+            continue
+        };
+        if !found { continue };
+        if line.starts_with("Name:") {
+            name = line[5..line.len()].trim().clone()
+        } else if line.starts_with("Alias:") {
+            alias = line[6..line.len()].trim().clone()
+        } else if line.starts_with("Manufacturer:") {
+            let toks = whitespace_tokens(line[13..line.len()])
+            let v = if toks.len() > 0 { toks[0].clone() } else { "".clone() }
+            let hex = if v.starts_with("0x") { v[2..v.len()].clone() } else { v.clone() }
+            vendor = bt_vendor_name(parse_hex_extra(hex))
+        } else if line.starts_with("Version:") {
+            let toks = whitespace_tokens(line[8..line.len()])
+            let v = if toks.len() > 0 { toks[0].clone() } else { "".clone() }
+            let hex = if v.starts_with("0x") { v[2..v.len()].clone() } else { v.clone() }
+            lmp = parse_hex_extra(hex).to_i64()
+            has_lmp = true
+        } else if line.starts_with("Powered:") {
+            enabled = line[8..line.len()].trim() == "yes"
+        } else if line.starts_with("Discoverable:") {
+            discoverable = line[13..line.len()].trim() == "yes"
+        } else if line.starts_with("Pairable:") {
+            connectable = line[9..line.len()].trim() == "yes"
+        }
+    };
+    if found {
+        out.push(BluetoothRadioData { name: if alias.len() > 0 { alias } else { name }, address, lmp_version: lmp, has_lmp_version: has_lmp, vendor, enabled, discoverable, connectable })
+    };
+    out
+}
+
+// ---- OpenCL / OpenGL / Vulkan ----
+pub struct OpenClGpu {
+    pub type_: str
+    pub vendor: str
+    pub name: str
+    pub driver: str
+    pub platform_api: str
+    pub has_core_count: bool
+    pub core_count: u64
+    pub frequency: u64
+    pub mem_size: u64
+    pub device_id: u64
+}
+
+pub struct OpenClData {
+    pub version: str
+    pub name: str
+    pub vendor: str
+    pub gpus: Vec<OpenClGpu>
+}
+
+pub fn detect_opencl() -> Option<OpenClData> needs { Gio, std.mem.Arena } {
+    let text = opencl_info()
+    if text.len() == 0 { return .None }
+    let version = ""
+    let pname = ""
+    let pvendor = ""
+    let gpus: Vec<OpenClGpu> = Vec.new()
+    for line in text.lines() {
+        if line.len() == 0 { continue }
+        let p = line.split("\t")
+        if p.len() >= 4 && p[0] == "P" {
+            version = p[1].clone()
+            pname = p[2].clone()
+            pvendor = p[3].clone()
+        } else if p.len() >= 10 && p[0] == "G" {
+            gpus.push(OpenClGpu {
+                device_id: parse_u64_extra(p[1]),
+                type_: p[2].clone(),
+                vendor: p[3].clone(),
+                name: p[4].clone(),
+                driver: p[5].clone(),
+                platform_api: p[6].clone(),
+                has_core_count: p[7] != "-",
+                core_count: if p[7] != "-" { parse_u64_extra(p[8]) } else { 0 },
+                frequency: parse_u64_extra(p[9]),
+                mem_size: parse_u64_extra(p[10]),
+            })
+        }
+    };
+    if version.len() == 0 && gpus.len() == 0 { return .None }
+    .Some(OpenClData { version, name: pname, vendor: pvendor, gpus })
+}
+
+pub struct OpenGlData {
+    pub version: str
+    pub renderer: str
+    pub vendor: str
+    pub slv: str
+    pub library: str
+}
+
+fn gl_find_value(text: str, key: str) -> Option<str> {
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.starts_with(key) {
+            let rest = line[key.len()..line.len()].trim().clone()
+            if rest.starts_with(":") || rest.starts_with("=") {
+                return .Some(rest[1..rest.len()].trim().clone())
+            }
+        }
+    };
+    .None
+}
+
+pub fn detect_opengl() -> Option<OpenGlData> needs { Gio, std.mem.Arena } {
+    let text = run_cmd("eglinfo 2>/dev/null")
+    if text.trim().len() > 0 {
+        let ver_opt = gl_find_value(text, "OpenGL core profile version")
+        if ver_opt is .Some(version) {
+            let renderer = gl_find_value(text, "OpenGL core profile renderer") ?? "".clone()
+            let vendor = gl_find_value(text, "OpenGL core profile vendor") ?? "".clone()
+            let slv = gl_find_value(text, "OpenGL core profile shading language version") ?? "".clone()
+            let egl_first = gl_find_value(text, "EGL version string")
+            let egl = if egl_first is .Some(v) { v } else { gl_find_value(text, "EGL API version") ?? "".clone() }
+            return .Some(OpenGlData { version, renderer, vendor, slv, library: "EGL ${egl}" })
+        }
+    };
+    let glx = run_cmd("glxinfo -B 2>/dev/null")
+    if glx.trim().len() > 0 {
+        let ver_opt = gl_find_value(glx, "OpenGL version string")
+        if ver_opt is .Some(version) {
+            return .Some(OpenGlData {
+                version,
+                renderer: gl_find_value(glx, "OpenGL renderer string") ?? "".clone(),
+                vendor: gl_find_value(glx, "OpenGL vendor string") ?? "".clone(),
+                slv: gl_find_value(glx, "OpenGL shading language version string") ?? "".clone(),
+                library: "EGL ".clone(),
+            })
+        }
+    };
+    .None
+}
+
+pub struct VulkanGpu {
+    pub type_: str
+    pub vendor: str
+    pub name: str
+    pub driver: str
+    pub platform_api: str
+    pub device_id: u64
+    pub dedicated: Option<u64>
+    pub shared: Option<u64>
+}
+
+pub struct VulkanData {
+    pub api_version: str
+    pub conformance_version: str
+    pub instance_version: str
+    pub driver: str
+    pub gpus: Vec<VulkanGpu>
+}
+
+pub struct VulkanDevice {
+    pub api: (u64, u64, u64)
+    pub vendor_id: u64
+    pub device_id: u64
+    pub device_type: str
+    pub name: str
+    pub driver_name: str
+    pub driver_info: str
+    pub conformance: (u64, u64, u64)
+    pub heaps: Vec<(u64, bool)>
+}
+
+pub struct VulkanAccum {
+    pub max_api: (u64, u64, u64)
+    pub max_conf: (u64, u64, u64)
+    pub driver: str
+    pub gpus: Vec<VulkanGpu>
+}
+
+fn empty_vulkan_device() -> VulkanDevice {
+    VulkanDevice {
+        api: (0, 0, 0),
+        vendor_id: 0,
+        device_id: 0,
+        device_type: "".clone(),
+        name: "".clone(),
+        driver_name: "".clone(),
+        driver_info: "".clone(),
+        conformance: (0, 0, 0),
+        heaps: Vec.new(),
+    }
+}
+
+fn parse_version_triple_extra(text: str) -> Option<(u64, u64, u64)> {
+    let t = text.trim().clone()
+    if t.len() == 0 { return .None }
+    let tok = whitespace_tokens(t)
+    if tok.len() == 0 { return .None }
+    let p = tok[0].split(".")
+    let major = parse_u64_extra(p[0])
+    let minor = if p.len() > 1 { parse_u64_extra(p[1]) } else { 0 }
+    let patch = if p.len() > 2 { parse_u64_extra(p[2]) } else { 0 }
+    .Some((major, minor, patch))
+}
+
+fn version_pretty_extra(a: u64, b: u64, c: u64) -> str {
+    let out = ""
+    if a > 0 || b > 0 || c > 0 { out = "${a}" }
+    if b > 0 || c > 0 { out = "${out}.${b}" }
+    if c > 0 { out = "${out}.${c}" }
+    out
+}
+
+fn vulkan_vendor(vendor_id: u64) -> str {
+    if vendor_id == 0x106b { return "Apple" }
+    if vendor_id == 0x1002 || vendor_id == 0x1022 || vendor_id == 0x1dd8 { return "AMD" }
+    if vendor_id == 0x8086 || vendor_id == 0x8087 || vendor_id == 0x03e7 { return "Intel" }
+    if vendor_id == 0x0955 || vendor_id == 0x10de || vendor_id == 0x12d2 { return "NVIDIA" }
+    if vendor_id == 0x1ed5 { return "Moore Threads" }
+    if vendor_id == 0x17cb || vendor_id == 0x5143 { return "Qualcomm" }
+    if vendor_id == 0x14c3 { return "MTK" }
+    if vendor_id == 0x15ad { return "VMware" }
+    if vendor_id == 0x1af4 { return "RedHat" }
+    if vendor_id == 0x1ab8 { return "Parallels" }
+    if vendor_id == 0x1414 { return "Microsoft" }
+    if vendor_id == 0x108e { return "Oracle" }
+    if vendor_id == 0x182f || vendor_id == 0x14e4 { return "Broadcom" }
+    if vendor_id == 0x0014 { return "Loongson" }
+    if vendor_id == 0x0731 { return "Jingjia Micro" }
+    if vendor_id == 0x19e5 { return "Huawei" }
+    if vendor_id == 0x1d17 { return "Zhaoxin" }
+    if vendor_id == 0x1234 { return "QEMU" }
+    ""
+}
+
+fn version_newer(a: (u64, u64, u64), b: (u64, u64, u64)) -> bool {
+    if a.0 != b.0 { return a.0 > b.0 }
+    if a.1 != b.1 { return a.1 > b.1 }
+    a.2 > b.2
+}
+
+fn vulkan_driver_string(name: str, info: str) -> str {
+    if name.len() == 0 { return "" }
+    let out = name.clone()
+    if info.len() > 0 && !info.contains("\n") { out = "${out} [${info}]" }
+    out
+}
+
+fn vulkan_flush(dev: VulkanDevice, acc: VulkanAccum) -> VulkanAccum {
+    if dev.device_type == "PHYSICAL_DEVICE_TYPE_CPU" { return acc.clone() }
+    let out = acc.clone()
+    if version_newer(dev.api, out.max_api) {
+        out.max_api = dev.api
+        out.driver = vulkan_driver_string(dev.driver_name, dev.driver_info)
+    };
+    if version_newer(dev.conformance, out.max_conf) { out.max_conf = dev.conformance };
+    let exists = false
+    for g in out.gpus {
+        if g.device_id == dev.device_id { exists = true }
+    };
+    if exists { return out.clone() }
+    let gtype = if dev.device_type == "PHYSICAL_DEVICE_TYPE_DISCRETE_GPU" {
+        "Discrete"
+    } else if dev.device_type == "PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU" || dev.device_type == "PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU" {
+        "Integrated"
+    } else {
+        "Unknown"
+    };
+    let dedicated: u64 = 0
+    let shared: u64 = 0
+    for h in dev.heaps {
+        if gtype == "Discrete" && h.1 { dedicated += h.0 } else { shared += h.0 }
+    };
+    out.gpus.push(VulkanGpu {
+        type_: gtype.clone(),
+        vendor: vulkan_vendor(dev.vendor_id),
+        name: dev.name.clone(),
+        driver: dev.driver_info.clone(),
+        platform_api: "Vulkan ${version_pretty_extra(dev.api.0, dev.api.1, dev.api.2)}",
+        device_id: dev.device_id,
+        dedicated: .Some(dedicated),
+        shared: .Some(shared),
+    });
+    out
+}
+
+pub fn detect_vulkan() -> Option<VulkanData> needs { Gio, std.mem.Arena } {
+    let text = run_cmd("vulkaninfo 2>/dev/null")
+    if text.len() == 0 { return .None }
+    let inst: Option<(u64, u64, u64)> = .None
+    let acc = VulkanAccum { max_api: (0, 0, 0), max_conf: (0, 0, 0), driver: "".clone(), gpus: Vec.new() }
+    let cur: Option<VulkanDevice> = .None
+    let in_conf = false
+    let conf: (u64, u64, u64) = (0, 0, 0)
+    let in_heaps = false
+    for raw in text.lines() {
+        let line = raw.trim()
+        if inst is .None && line.starts_with("Vulkan Instance Version:") {
+            inst = parse_version_triple_extra(line[24..line.len()].trim())
+            continue
+        };
+        if raw.len() > 4 && raw.byte(0) != ' ' && raw.byte(0) != '\t' && line.starts_with("GPU") && line.ends_with(":") {
+            let mid = line[3..line.len() - 1].clone()
+            let all_digits = mid.len() > 0
+            for i in 0..mid.len() {
+                let c = mid.byte(i)
+                if c < '0' || c > '9' { all_digits = false; break }
+            };
+            if all_digits {
+                if cur is .Some(prev) { acc = vulkan_flush(prev, acc) };
+                cur = .Some(empty_vulkan_device())
+                in_conf = false
+                conf = (0, 0, 0)
+                in_heaps = false
+                continue
+            }
+        };
+        if cur is .None { continue };
+        let dev = cur ?? empty_vulkan_device()
+        if line.starts_with("memoryHeaps[") {
+            dev.heaps.push((0, false))
+            in_heaps = true
+            cur = .Some(dev)
+            continue
+        };
+        if line.starts_with("memoryHeaps:") {
+            in_heaps = true
+            cur = .Some(dev)
+            continue
+        };
+        if line.starts_with("memoryTypes:") {
+            in_heaps = false
+            cur = .Some(dev)
+            continue
+        };
+        if in_heaps {
+            if line.starts_with("memoryHeaps[") {
+                dev.heaps.push((0, false))
+            } else if line.starts_with("size") {
+                let eq_i = try { line.find("=")? } catch { std.NotFound { .. } => dev.heaps.len() * 999999 + 1 }
+                if eq_i <= line.len() && line.len() > eq_i {
+                    let after = line[eq_i + 1..line.len()].trim().clone()
+                    let toks = whitespace_tokens(after)
+                    if toks.len() > 0 && dev.heaps.len() > 0 {
+                        let last = dev.heaps.len() - 1
+                        let old = dev.heaps[last]
+                        dev.heaps[last] = (parse_u64_extra(toks[0]), old.1)
+                    }
+                }
+            } else if line.contains("MEMORY_HEAP_DEVICE_LOCAL_BIT") && dev.heaps.len() > 0 {
+                let last = dev.heaps.len() - 1
+                let old = dev.heaps[last]
+                dev.heaps[last] = (old.0, true)
+            };
+            cur = .Some(dev)
+            continue
+        };
+        if line.starts_with("conformanceVersion") && !line.contains("=") {
+            in_conf = true
+            conf = (0, 0, 0)
+            cur = .Some(dev)
+            continue
+        };
+        let eq_i = try { line.find("=")? } catch { std.NotFound { .. } => 0 }
+        if eq_i == 0 { cur = .Some(dev); continue };
+        let key = line[0..eq_i].trim().clone()
+        let value = line[eq_i + 1..line.len()].trim().clone()
+        if in_conf {
+            if key == "major" {
+                conf.0 = parse_u64_extra(value)
+            } else if key == "minor" {
+                conf.1 = parse_u64_extra(value)
+            } else if key == "subminor" {
+                // ignored
+            } else if key == "patch" {
+                conf.2 = parse_u64_extra(value)
+                dev.conformance = conf
+                in_conf = false
+            } else {
+                dev.conformance = conf
+                in_conf = false
+            };
+            if in_conf || key == "major" || key == "minor" || key == "subminor" || key == "patch" {
+                cur = .Some(dev)
+                continue
+            }
+        };
+        if key == "apiVersion" {
+            let v_opt = parse_version_triple_extra(value)
+            if v_opt is .Some(v) { dev.api = v }
+        } else if key == "vendorID" {
+            let hex = if value.starts_with("0x") { value[2..value.len()].clone() } else { value.clone() }
+            dev.vendor_id = parse_hex_extra(hex)
+        } else if key == "deviceID" {
+            let hex = if value.starts_with("0x") { value[2..value.len()].clone() } else { value.clone() }
+            dev.device_id = parse_hex_extra(hex)
+        } else if key == "deviceType" {
+            dev.device_type = value
+        } else if key == "deviceName" {
+            dev.name = value
+        } else if key == "driverName" {
+            dev.driver_name = value
+        } else if key == "driverInfo" {
+            dev.driver_info = value
+        };
+        cur = .Some(dev)
+    };
+    if cur is .Some(last) { acc = vulkan_flush(last, acc) };
+    if inst is .None { inst = .Some((1, 0, 0)) }
+    let iv = inst ?? (1, 0, 0)
+    .Some(VulkanData {
+        api_version: version_pretty_extra(acc.max_api.0, acc.max_api.1, acc.max_api.2),
+        conformance_version: version_pretty_extra(acc.max_conf.0, acc.max_conf.1, acc.max_conf.2),
+        instance_version: version_pretty_extra(iv.0, iv.1, iv.2),
+        driver: acc.driver,
+        gpus: acc.gpus,
+    })
+}
+
+// ---- Codec ----
+pub struct CodecData {
+    pub gpu: str
+    pub encoders: u64
+    pub decoders: u64
+    pub platform_api: str
+}
+
+pub fn detect_codec() -> Vec<CodecData> needs { Gio, std.mem.Arena } {
+    let out: Vec<CodecData> = Vec.new()
+    let text = codec_info()
+    if text.len() == 0 { return out }
+    for line in text.lines() {
+        if line.len() == 0 { continue }
+        let p = line.split("\t")
+        if p.len() < 4 || p[0] != "C" { continue }
+        out.push(CodecData {
+            gpu: p[1].clone(),
+            encoders: parse_u64_extra(p[2]),
+            decoders: parse_u64_extra(p[3]),
+            platform_api: "VA-API (DRM)".clone(),
+        })
+    };
+    out
+}
+
+pub fn codec_names(mask: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    if (mask & (1 << 2)) != 0 { out.push("H.263".clone()) }
+    if (mask & (1 << 3)) != 0 { out.push("MJPEG".clone()) }
+    if (mask & (1 << 5)) != 0 { out.push("MPEG-2".clone()) }
+    if (mask & (1 << 6)) != 0 { out.push("DivX / Xvid".clone()) }
+    if (mask & (1 << 7)) != 0 { out.push("H.264".clone()) }
+    if (mask & (1 << 10)) != 0 { out.push("VC-1".clone()) }
+    if (mask & (1 << 11)) != 0 { out.push("VP8".clone()) }
+    if (mask & (1 << 12)) != 0 { out.push("HEVC / H.265".clone()) }
+    if (mask & (1 << 13)) != 0 { out.push("VP9".clone()) }
+    if (mask & (1 << 14)) != 0 { out.push("AV1".clone()) }
+    if (mask & (1 << 15)) != 0 { out.push("VVC / H.266".clone()) }
+    out
+}
+
+// ---- PublicIp / Weather ----
+pub struct PublicIpData {
+    pub ip: str
+    pub location: str
+}
+
+fn timeout_secs(timeout_ms: u64) -> u64 {
+    if timeout_ms == 0 { return 5 }
+    let s = (timeout_ms + 999) / 1000
+    if s == 0 { 1 } else { s }
+}
+
+pub fn detect_publicip_cfg(url: Option<str>, timeout_ms: u64, ipv6: bool) -> Option<PublicIpData> needs { Gio, std.mem.Arena } {
+    let target = if url is .Some(u) { if u.len() > 0 { u.clone() } else if ipv6 { "http://v6.ipinfo.io/json".clone() } else { "http://ipinfo.io/json".clone() } } else if ipv6 { "http://v6.ipinfo.io/json".clone() } else { "http://ipinfo.io/json".clone() }
+    let secs = timeout_secs(timeout_ms)
+    let body = run_cmd("curl -s --max-time ${secs} '${target}' 2>/dev/null").trim().clone()
+    if body.len() == 0 { return .None }
+    if url is .Some(u) { if u.len() > 0 { return .Some(PublicIpData { ip: body, location: "" }) } };
+    let root = std.json.Cursor.new(body)
+    let ip_opt: Option<str> = try { root.opt_str("ip")? } catch { std.json.Bad { .. } => .None }
+    let city_opt: Option<str> = try { root.opt_str("city")? } catch { std.json.Bad { .. } => .None }
+    let country_opt: Option<str> = try { root.opt_str("country")? } catch { std.json.Bad { .. } => .None }
+    let ip = ip_opt ?? "".clone()
+    let city = city_opt ?? "(null)".clone()
+    let country = country_opt ?? "(null)".clone()
+    .Some(PublicIpData { ip, location: "${city}, ${country}" })
+}
+
+pub fn detect_publicip() -> Option<PublicIpData> needs { Gio, std.mem.Arena } {
+    detect_publicip_cfg(.None, 5000, false)
+}
+
+pub fn detect_weather_cfg(location: Option<str>, output_format: Option<str>, timeout_ms: u64) -> Option<str> needs { Gio, std.mem.Arena } {
+    let loc = if location is .Some(v) { v.clone() } else { "".clone() }
+    let fmt = if output_format is .Some(v) { v.clone() } else { "%t+-+%C+(%l)".clone() }
+    let secs = timeout_secs(timeout_ms)
+    let body = run_cmd("curl -s --max-time ${secs} 'http://wttr.in/${loc}?format=${fmt}' 2>/dev/null").trim().clone()
+    if body.len() == 0 { return .None }
+    .Some(body)
+}
+
+pub fn detect_weather() -> Option<str> needs { Gio, std.mem.Arena } {
+    detect_weather_cfg(.None, .None, 5000)
+}
+
+// ---- Top ----
+pub struct TopSnapshot {
+    pub pid: u64
+    pub name: str
+    pub cpu_time_ms: u64
+    pub mem_bytes: u64
+    pub bytes_read: u64
+    pub bytes_written: u64
+    pub start_time: u64
+    pub threads: u64
+}
+
+pub struct TopProcess {
+    pub pid: u64
+    pub name: str
+    pub cpu_percent: f64
+    pub mem_bytes: u64
+    pub bytes_read: u64
+    pub bytes_written: u64
+    pub start_time: u64
+    pub threads: u64
+}
+
+fn parse_pid_text(text: str) -> Option<u64> {
+    if text.len() == 0 { return .None }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < '0' || c > '9' { return .None }
+    };
+    let v = parse_u64_extra(text)
+    if v == 0 { return .None }
+    .Some(v)
+}
+
+fn top_parse_stat(pid: u64, content: str, page_size: u64) -> Option<TopSnapshot> needs { std.sys.Fs } {
+    let open = try { content.find("(")? } catch { std.NotFound { .. } => return .None }
+    let close = content.len()
+    while close > open + 1 {
+        if content.byte(close - 1) == ')' { break }
+        close -= 1
+    };
+    if close <= open + 1 || close + 2 >= content.len() { return .None }
+    let name = content[open + 1..close - 1].clone()
+    let rest = content[close + 1..content.len()].trim().clone()
+    let toks = whitespace_tokens(rest)
+    if toks.len() < 20 { return .None }
+    let flags = parse_u64_extra(toks[6])
+    if (flags & 0x00200000) != 0 { return .None }
+    let utime = parse_u64_extra(toks[11])
+    let stime = parse_u64_extra(toks[12])
+    let threads = parse_u64_extra(toks[17])
+    let start_time = parse_u64_extra(toks[19])
+    let statm = read_optional("/proc/${pid}/statm")
+    let mt = whitespace_tokens(statm)
+    let mem_bytes = if mt.len() > 1 { parse_u64_extra(mt[1]) * page_size } else { 0 }
+    let io = read_optional("/proc/${pid}/io")
+    let bytes_read: u64 = 0
+    let bytes_written: u64 = 0
+    for line in io.lines() {
+        if line.starts_with("read_bytes:") {
+            bytes_read = parse_u64_extra(line[11..line.len()].trim())
+        } else if line.starts_with("write_bytes:") {
+            bytes_written = parse_u64_extra(line[12..line.len()].trim())
+        }
+    };
+    .Some(TopSnapshot {
+        pid,
+        name,
+        cpu_time_ms: (utime + stime) * 1000 / 100,
+        mem_bytes,
+        bytes_read,
+        bytes_written,
+        start_time,
+        threads,
+    })
+}
+
+fn top_scan() -> Vec<TopSnapshot> needs { std.sys.Fs, Native } {
+    let out: Vec<TopSnapshot> = Vec.new()
+    let page = page_size()
+    let entries = try { std.sys.Fs.list("/proc")? } catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        let pid_opt = parse_pid_text(e.name)
+        if pid_opt is .None { continue }
+        let pid = pid_opt ?? 0
+        let content = read_optional("/proc/${pid}/stat")
+        if content.len() == 0 { continue }
+        let snap_opt = top_parse_stat(pid, content, page)
+        if snap_opt is .Some(snap) { out.push(snap) }
+    };
+    out
+}
+
+pub fn detect_top_cfg(sort: str, limit: u64, wait_ms: u64) -> Vec<TopProcess> needs { std.sys.Fs, std.sys.Clock, Native, std.mem.Arena } {
+    let elapsed_ms: u64 = if wait_ms == 0 { 1 } else { wait_ms }
+    let first = top_scan()
+    std.time.sleep(std.time.millis(wait_ms.to_i64()))
+    let second = top_scan()
+    let results: Vec<TopProcess> = Vec.new()
+    for old in first {
+        let found: Option<TopSnapshot> = .None
+        for nw in second {
+            if nw.pid == old.pid {
+                found = .Some(nw.clone())
+                break
+            }
+        };
+        if found is .None { continue }
+        let nw = found ?? old.clone()
+        if nw.start_time != old.start_time || nw.cpu_time_ms < old.cpu_time_ms ||
+           nw.bytes_read < old.bytes_read || nw.bytes_written < old.bytes_written { continue }
+        let cpu_pct = (nw.cpu_time_ms - old.cpu_time_ms).to_f64() / elapsed_ms.to_f64() * 100.0
+        let br = (nw.bytes_read - old.bytes_read) * 1000 / elapsed_ms
+        let bw = (nw.bytes_written - old.bytes_written) * 1000 / elapsed_ms
+        results.push(TopProcess {
+            pid: nw.pid,
+            name: nw.name.clone(),
+            cpu_percent: cpu_pct,
+            mem_bytes: nw.mem_bytes,
+            bytes_read: br,
+            bytes_written: bw,
+            start_time: nw.start_time,
+            threads: nw.threads,
+        })
+    };
+    // sort by cpu descending, pid ascending (insertion sort)
+    let idx: u64 = 1
+    while idx < results.len() {
+        let cur = results[idx].clone()
+        let j = idx
+        while j > 0 {
+            let prev = results[j - 1].clone()
+            let before = if sort == "memory" {
+                prev.mem_bytes < cur.mem_bytes || (prev.mem_bytes == cur.mem_bytes && prev.pid > cur.pid)
+            } else if sort == "disk-read" {
+                prev.bytes_read < cur.bytes_read || (prev.bytes_read == cur.bytes_read && prev.pid > cur.pid)
+            } else if sort == "disk-write" {
+                prev.bytes_written < cur.bytes_written || (prev.bytes_written == cur.bytes_written && prev.pid > cur.pid)
+            } else if sort == "start-time" {
+                prev.start_time < cur.start_time || (prev.start_time == cur.start_time && prev.pid > cur.pid)
+            } else if sort == "threads" {
+                prev.threads < cur.threads || (prev.threads == cur.threads && prev.pid > cur.pid)
+            } else {
+                prev.cpu_percent < cur.cpu_percent || (prev.cpu_percent == cur.cpu_percent && prev.pid > cur.pid)
+            };
+            if before {
+                results[j] = prev
+                j -= 1
+            } else {
+                break
+            }
+        };
+        results[j] = cur
+        idx += 1
+    };
+    let limited: Vec<TopProcess> = Vec.new()
+    for i in 0..results.len() {
+        if i >= limit { break }
+        limited.push(results[i].clone())
+    };
+    limited
+}
+
+pub fn detect_top() -> Vec<TopProcess> needs { std.sys.Fs, std.sys.Clock, Native, std.mem.Arena } {
+    detect_top_cfg("cpu", 5, 250)
+}
+
+
+pub fn detect_cpu_temp() -> Option<f64> needs { std.sys.Fs, std.mem.Arena } {
+    // hwmon coretemp/k10temp/zenpower package temp first
+    let entries = try { std.sys.Fs.list("/sys/class/hwmon")? } catch { std.sys.IoError { .. } => Vec.new() }
+    for e in entries {
+        let name = read_trimmed("/sys/class/hwmon/${e.name}/name")
+        if name == "coretemp" || name == "k10temp" || name == "zenpower" || name == "cpu_thermal" || name == "soc_thermal" {
+            let raw = read_trimmed("/sys/class/hwmon/${e.name}/temp1_input")
+            let v = parse_f64_extra(raw.clone())
+            if raw.len() > 0 && v > 0.0 { return .Some(v / 1000.0) }
+        }
+    };
+    let tz = try { std.sys.Fs.list("/sys/class/thermal")? } catch { std.sys.IoError { .. } => Vec.new() }
+    for z in tz {
+        if !z.name.starts_with("thermal_zone") { continue }
+        let kind = read_trimmed("/sys/class/thermal/${z.name}/type")
+        if kind == "x86_pkg_temp" || kind == "cpu-thermal" || kind == "acpitz" {
+            let raw = read_trimmed("/sys/class/thermal/${z.name}/temp")
+            let v = parse_f64_extra(raw.clone())
+            if raw.len() > 0 && v > 0.0 { return .Some(v / 1000.0) }
+        }
+    };
+    .None
+}
+
+
+pub struct BluetoothDeviceData {
+    pub name: str
+    pub address: str
+    pub type_: str
+    pub connected: bool
+    pub battery: u64
+    pub has_quality: bool
+    pub signal_quality: f64
+    pub classic: bool
+    pub le: bool
+}
+
+fn bt_rssi_quality(rssi: i64) -> f64 {
+    if rssi >= -50 { return 100.0 }
+    if rssi <= -100 { return 0.0 }
+    (rssi + 100).to_f64() * 2.0
+}
+
+pub fn detect_bluetooth_devices() -> Vec<BluetoothDeviceData> needs { std.sys.Fs, Gio, std.mem.Arena } {
+    let out: Vec<BluetoothDeviceData> = Vec.new()
+    if !(try { std.sys.Fs.exists("/sys/class/bluetooth")? } catch { std.sys.IoError { .. } => false }) { return out }
+    let connected_count: u64 = 0
+    let bt_entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list("/sys/class/bluetooth")? } catch { std.sys.IoError { .. } => Vec.new() }
+    for e in bt_entries {
+        if e.name.contains(":") { connected_count += 1 }
+    };
+    if connected_count == 0 { return out }
+    let list = run_cmd("LC_ALL=C bluetoothctl devices Connected 2>/dev/null")
+    for line in list.lines() {
+        let t = whitespace_tokens(line)
+        if t.len() < 3 || t[0] != "Device" { continue }
+        let mac = t[1].clone()
+        let info = run_cmd("LC_ALL=C bluetoothctl info ${mac} 2>/dev/null")
+        let name = ""
+        let addr = mac.clone()
+        let typ = ""
+        let connected = false
+        let battery: u64 = 0
+        let quality: f64 = 0.0
+        let has_q = false
+        let classic = false
+        let le = false
+        for raw in info.lines() {
+            let l = raw.trim()
+            if l.starts_with("Name:") { name = l[5..l.len()].trim().clone() }
+            else if l.starts_with("Alias:") && name.len() == 0 { name = l[6..l.len()].trim().clone() }
+            else if l.starts_with("Address:") { addr = l[8..l.len()].trim().clone() }
+            else if l.starts_with("Icon:") { typ = l[5..l.len()].trim().clone() }
+            else if l.starts_with("Connected:") { connected = l[10..l.len()].trim() == "yes" }
+            else if l.starts_with("Class:") {}
+            else if l.starts_with("Appearance:") {}
+            else if l.starts_with("RSSI:") {
+                let parts = whitespace_tokens(l)
+                if parts.len() > 1 {
+                    let rawt = parts[parts.len() - 1].clone()
+                    let no_paren = if rawt.starts_with("(") && rawt.ends_with(")") { rawt[1..rawt.len() - 1].clone() } else { rawt.clone() }
+                    let neg = no_paren.starts_with("-")
+                    let digits = if neg { no_paren[1..no_paren.len()].clone() } else { no_paren.clone() }
+                    let mag = parse_u64_extra(digits).to_i64()
+                    let rssi = if neg { -mag } else { mag }
+                    if rssi != 0 { quality = bt_rssi_quality(rssi); has_q = true }
+                }
+            } else if l.starts_with("Battery Percentage:") {
+                let parts = whitespace_tokens(l)
+                if parts.len() > 0 {
+                    let rawb = parts[parts.len() - 1].clone()
+                    let last = if rawb.starts_with("(") && rawb.ends_with(")") { rawb[1..rawb.len() - 1].clone() } else { rawb.clone() }
+                    battery = parse_u64_extra(last)
+                }
+            }
+        };
+        if name.len() == 0 { name = "Unknown Device".clone() }
+        out.push(BluetoothDeviceData { name, address: addr, type_: typ, connected, battery, has_quality: has_q, signal_quality: quality, classic, le });
+        if out.len() >= connected_count { break }
+    };
+    out
+}

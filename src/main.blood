@@ -87,12 +87,35 @@ fn json_type_name(name: str) -> str {
     if lower == "editor" { return "Editor" }
     if lower == "terminalsize" { return "TerminalSize" }
     if lower == "monitor" { return "Monitor" }
+    if lower == "lm" { return "LM" }
+    if lower == "brightness" { return "Brightness" }
+    if lower == "sound" { return "Sound" }
+    if lower == "wifi" { return "Wifi" }
+    if lower == "bluetooth" { return "Bluetooth" }
+    if lower == "bluetoothradio" { return "BluetoothRadio" }
+    if lower == "opencl" { return "OpenCL" }
+    if lower == "opengl" { return "OpenGL" }
+    if lower == "vulkan" { return "Vulkan" }
+    if lower == "codec" { return "Codec" }
+    if lower == "publicip" { return "PublicIp" }
+    if lower == "weather" { return "Weather" }
+    if lower == "top" { return "Top" }
     name.clone()
 }
 
 priv fn selected_modules(opts: Options) -> Vec<str> {
-    if opts.structure_given { return opts.structure.clone() }
-    split_structure(DEFAULT_STRUCTURE)
+    let base: Vec<str> = if opts.structure_given { opts.structure.clone() } else { split_structure(DEFAULT_STRUCTURE) }
+    if opts.structure_disabled.len() == 0 { return base }
+    let out: Vec<str> = Vec.new()
+    for name in base {
+        let lower = std.text.ascii_lower_str(name)
+        let disabled = false
+        for d in opts.structure_disabled {
+            if std.text.ascii_lower_str(d) == lower { disabled = true; break }
+        };
+        if !disabled { out.push(name.clone()) }
+    };
+    out
 }
 
 fn needs_desktop(modules: Vec<str>) -> bool {
@@ -105,14 +128,202 @@ fn needs_desktop(modules: Vec<str>) -> bool {
     false
 }
 
-pub fn render_json(modules: Vec<str>) -> str needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
+fn module_effective_opts(opts: Options, name: str, cfg: Option<ConfigModule>) -> Options {
+    let o = opts.clone()
+    if cfg is .Some(cm) {
+        let lower = std.text.ascii_lower_str(name)
+        if cm.key is .Some(k) {
+            let exists = false
+            for pair in o.key_overrides { if pair.0 == lower { exists = true } }
+            if !exists { o.key_overrides.push((lower.clone(), k.clone())) }
+        };
+        if cm.format is .Some(f) {
+            let exists = false
+            for pair in o.format_overrides { if pair.0 == lower { exists = true } }
+            if !exists { o.format_overrides.push((lower.clone(), f.clone())) }
+        }
+    };
+    o
+}
+
+fn module_cfg_for(name: str, opts: Options, idx: u64) -> Option<ConfigModule> {
+    if opts.module_configs.len() == 0 { return .None }
+    let lower = std.text.ascii_lower_str(name)
+    if idx < opts.module_configs.len() {
+        let cand = opts.module_configs[idx]
+        if std.text.ascii_lower_str(cand.name) == lower {
+            return .Some(cand.clone())
+        }
+    }
+    for c in opts.module_configs {
+        if std.text.ascii_lower_str(c.name) == lower {
+            return .Some(c.clone())
+        }
+    };
+    .None
+}
+
+fn dir_with_slash(path: str) -> str {
+    if path.len() == 0 { return "".clone() }
+    if path.byte(path.len() - 1) == '/' { return path.clone() }
+    "${path}/"
+}
+
+fn add_path_unique(mut out: Vec<str>, dir: str) {
+    if dir.len() == 0 { return }
+    let d = dir_with_slash(dir)
+    for existing in out {
+        if existing == d { return }
+    };
+    out.push(d)
+}
+
+pub fn config_paths_text() -> str needs { std.sys.Env, std.sys.Fs, std.mem.Arena } {
+    let dirs: Vec<str> = Vec.new()
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(v) { if v.len() > 0 { add_path_unique(mut dirs, v.clone()) } }
+    let home = env_or_empty("HOME")
+    if home.len() > 0 {
+        add_path_unique(mut dirs, "${home}/.config")
+        add_path_unique(mut dirs, home.clone())
+    };
+    if std.sys.Env.var("XDG_CONFIG_DIRS") is .Some(v) {
+        for part in v.split(":") { if part.len() > 0 { add_path_unique(mut dirs, part.clone()) } }
+    };
+    add_path_unique(mut dirs, "/etc/xdg")
+    add_path_unique(mut dirs, "/etc")
+    let out = ""
+    for dir in dirs {
+        let marker = try { std.sys.Fs.exists("${dir}fastfetch/config.jsonc")? } catch { std.sys.IoError { .. } => false }
+        out = "${out}${dir}fastfetch/${if marker { " (*)" } else { "" }}\n"
+    };
+    out
+}
+
+pub fn data_paths_text() -> str needs { std.sys.Env, std.mem.Arena } {
+    let dirs: Vec<str> = Vec.new()
+    if std.sys.Env.var("XDG_DATA_HOME") is .Some(v) { if v.len() > 0 { add_path_unique(mut dirs, v.clone()) } }
+    let home = env_or_empty("HOME")
+    if home.len() > 0 {
+        add_path_unique(mut dirs, "${home}/.local/share")
+    };
+    add_path_unique(mut dirs, "/usr/share")
+    if home.len() > 0 { add_path_unique(mut dirs, home.clone()) }
+    if std.sys.Env.var("XDG_DATA_DIRS") is .Some(v) {
+        for part in v.split(":") { if part.len() > 0 { add_path_unique(mut dirs, part.clone()) } }
+    };
+    add_path_unique(mut dirs, "/usr/local/share")
+    let out = ""
+    for dir in dirs {
+        out = "${out}${dir}fastfetch/\n"
+    };
+    out
+}
+
+fn config_dirs_vec() -> Vec<str> needs { std.sys.Env, std.mem.Arena } {
+    let dirs: Vec<str> = Vec.new()
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(v) { if v.len() > 0 { add_path_unique(mut dirs, v.clone()) } }
+    let home = env_or_empty("HOME")
+    if home.len() > 0 {
+        add_path_unique(mut dirs, "${home}/.config")
+        add_path_unique(mut dirs, home.clone())
+    };
+    if std.sys.Env.var("XDG_CONFIG_DIRS") is .Some(v) {
+        for part in v.split(":") { if part.len() > 0 { add_path_unique(mut dirs, part.clone()) } }
+    };
+    add_path_unique(mut dirs, "/etc/xdg")
+    add_path_unique(mut dirs, "/etc")
+    dirs
+}
+
+fn config_path_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+fn find_auto_config() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.mem.Arena } {
+    if std.sys.Env.var("NO_CONFIG") is .Some(_) { return .None }
+    for dir in config_dirs_vec() {
+        let p1 = "${dir}fastfetch/config.jsonc"
+        if config_path_exists(p1) { return .Some(p1) };
+        let p2 = "${dir}fastfetch/config.json5"
+        if config_path_exists(p2) { return .Some(p2) }
+    };
+    .None
+}
+
+fn resolve_config_path(value: str) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.mem.Arena } {
+    if value.len() == 0 || value == "none" { return .None }
+    if config_path_exists(value) { return .Some(value.clone()) }
+    let lower = std.text.ascii_lower_str(value)
+    if !lower.ends_with(".json") && !lower.ends_with(".jsonc") && !lower.ends_with(".json5") {
+        let c1 = "${value}.jsonc"
+        if config_path_exists(c1) { return .Some(c1) }
+    };
+    for dir in config_dirs_vec() {
+        let c = "${dir}fastfetch/${value}"
+        if config_path_exists(c) { return .Some(c) };
+        let c2 = "${c}.jsonc"
+        if config_path_exists(c2) { return .Some(c2) }
+    };
+    let presets = "${value}.jsonc"
+    if config_path_exists("/usr/share/fastfetch/presets/${presets}") { return .Some("/usr/share/fastfetch/presets/${presets}".clone()) };
+    if config_path_exists("/usr/share/fastfetch/presets/${value}") { return .Some("/usr/share/fastfetch/presets/${value}".clone()) };
+    .None
+}
+
+pub fn presets_text() -> str {
+    let text = """
+examples/
+  | 10.jsonc
+  | 11.jsonc
+  | 12.jsonc
+  | 13.jsonc
+  | 14.jsonc
+  | 15.jsonc
+  | 16.jsonc
+  | 17.jsonc
+  | 18.jsonc
+  | 19.jsonc
+  | 2.jsonc
+  | 20.jsonc
+  | 21.jsonc
+  | 22.jsonc
+  | 23.jsonc
+  | 24.jsonc
+  | 25.jsonc
+  | 26.jsonc
+  | 27.jsonc
+  | 28.jsonc
+  | 29.jsonc
+  | 3.jsonc
+  | 30.jsonc
+  | 31.jsonc
+  | 32.jsonc
+  | 4.jsonc
+  | 5.jsonc
+  | 6.jsonc
+  | 7.jsonc
+  | 8.jsonc
+  | 9.jsonc
+all.jsonc
+archey.jsonc
+ci.jsonc
+neofetch.jsonc
+paleofetch.jsonc
+screenfetch.jsonc
+"""
+    "${text}\n"
+}
+
+pub fn render_json(modules: Vec<str>, opts: Options) -> str needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
     let cache: DesktopCache = if needs_desktop(modules) { prepare_desktop() } else { empty_desktop() }
     let arr = json_arr()
-    for name in modules {
+    for idx in 0..modules.len() {
+        let name = modules[idx]
         let item = json_obj()
         let ty = json_type_name(name)
         item = item.add_str("type", ty)
-        match module_json(name, cache) {
+        let mcfg = module_cfg_for(name, opts, idx)
+        match module_json(name, cache, mcfg) {
             .Unsupported => {
                 item = item.add_str("error", "Unsupported for JSON format")
             },
@@ -132,32 +343,91 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
     let opts: Options = try {
         parse_args(args.view_of())?
     } catch {
-        BadArg { message } => {
-            std.sys.Stdio.eprintln("Error: $message")
-            return 255
+        BadArg { message, code, raw } => {
+            if raw { std.sys.Stdio.eprintln(message) } else { std.sys.Stdio.eprintln("Error: $message") };
+            return code
         },
     }
-    if opts.config_path is .Some(cpath) {
-        let mods = load_config_modules(cpath)
-        if mods.len() > 0 {
+    let config_file_opt: Option<str> = opts.config_path.clone()
+    let config_explicit = config_file_opt is .Some(_)
+    if config_file_opt is .None {
+        config_file_opt = find_auto_config()
+    };
+    if config_file_opt is .Some(cfg_value) {
+        let is_none_cfg = cfg_value == "none" || cfg_value.len() == 0
+        let text_opt: Option<str> = if is_none_cfg {
+            .None
+        } else if cfg_value == "-" {
+            .Some(read_stdin_text())
+        } else {
+            let resolved = resolve_config_path(cfg_value)
+            if resolved is .Some(cpath) { .Some(read_optional(cpath)) } else { .None }
+        };
+        if text_opt is .None && config_explicit && !is_none_cfg {
+            std.sys.Stdio.eprintln("Error: couldn't find config: ${cfg_value}")
+            return 158u8
+        };
+        if text_opt is .Some(cfg_text) {
+            let mods = load_config_modules_text(cfg_text.clone())
+            let cli_keys = opts.key_overrides.clone()
+            opts = apply_config_root_text(cfg_text.clone(), opts)
+            opts.key_overrides = cli_keys
+            opts.module_configs = mods.clone()
             let struct_names: Vec<str> = Vec.new()
             for cm in mods {
-                let cm_name = cm.name.clone()
-                let lower_name = std.text.ascii_lower_str(cm_name.clone()).clone()
-                struct_names.push(cm_name)
-                if cm.key is .Some(k) {
-                    opts.key_overrides.push((lower_name.clone(), k.clone()))
-                };
-                if cm.format is .Some(f) {
-                    opts.format_overrides.push((lower_name.clone(), f.clone()))
-                }
+                struct_names.push(cm.name.clone())
             };
-            opts.structure = struct_names
-            opts.structure_given = true
+            if struct_names.len() > 0 && !opts.structure_cli {
+                opts.structure = struct_names
+                opts.structure_given = true
+            }
         }
     };
+    if opts.gen_config is .Some(gpath) {
+        if gpath == "-" {
+            return write_text(misc_text("gen_config"))
+        };
+        let target = if gpath.len() > 0 { gpath.clone() } else {
+            let dirs = config_dirs_vec()
+            if dirs.len() > 0 { "${dirs[0]}fastfetch/config.jsonc" } else { "".clone() }
+        };
+        if target.len() == 0 {
+            std.sys.Stdio.eprintln("Error: No config directory found to generate config file in. Use --gen-config <path> to specify a path")
+            return 221u8
+        };
+        if config_path_exists(target) {
+            std.sys.Stdio.eprintln("Error: file `${target}` exists. Please remove it before generating a new one")
+            return 221u8
+        };
+        let content = misc_text("gen_config")
+        let wrote = try { std.sys.Fs.write_atomic(target, std.bytes.of_str(content))?; true } catch { std.sys.IoError { .. } => false }
+        if !wrote { return 1 };
+        return write_text("✓ Configuration file generated: `${target}`\n* Tip: Use a JSON schema-aware editor for better editing experience\n* Documentation: https://github.com/fastfetch-cli/fastfetch/wiki/Configuration\n")
+    };
     if opts.help {
+        if opts.help_command.len() > 0 {
+            let opt = option_help_text(opts.help_command)
+            if opt is .Some(t) { return write_text(t.clone()) };
+            let lower_cmd = std.text.ascii_lower_str(opts.help_command)
+            if lower_cmd.len() > 7 && lower_cmd[lower_cmd.len() - 7..lower_cmd.len()] == "-format" {
+                let m = lower_cmd[0..lower_cmd.len() - 7].clone()
+                for known in ["break", "colors", "custom", "logo", "separator"] {
+                    if m == known {
+                        let capname = if m == "break" { "Break" } else if m == "colors" { "Colors" } else if m == "custom" { "Custom" } else if m == "logo" { "Logo" } else { "Separator" }
+                        std.sys.Stdio.eprintln("Error: Module '${capname}' doesn't support output formatting")
+                        return 0
+                    }
+                };
+                std.sys.Stdio.eprintln("Error: Module '${m}' is not supported")
+                return 0
+            };
+            std.sys.Stdio.eprintln("Error: No specific help for command '${opts.help_command}' provided")
+            return 0
+        };
         return write_text(help_text())
+    };
+    if opts.help_raw {
+        return write_text(help_raw_text())
     };
     if opts.version {
         return write_text(version_text())
@@ -169,16 +439,47 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
         return write_text("${DEFAULT_STRUCTURE}\n")
     };
     if opts.list_modules {
+        if std.text.ascii_lower_str(opts.list_modules_filter) == "autocompletion" {
+            return write_text(misc_text("modules_auto"))
+        };
         return write_text(modules_text())
     };
     if opts.list_features {
         return write_text(features_text())
     };
     if opts.list_logos {
+        let fl = std.text.ascii_lower_str(opts.list_logos_filter)
+        if fl.len() > 0 && fl != "builtin" && fl != "custom" && fl != "autocompletion" {
+            std.sys.Stdio.eprintln("Error: unsupported logo type: ${opts.list_logos_filter}")
+            return 159u8
+        };
+        if fl == "autocompletion" { return write_text(misc_text("logos_auto")) };
+        if fl == "builtin" { return write_text(misc_text("logos_builtin")) };
+        if fl == "custom" { return write_text(misc_text("logos_custom")) };
         return write_text(logos_text())
     };
+    if opts.print_logos {
+        return write_text(print_logos_text())
+    };
+    if opts.list_presets {
+        if std.text.ascii_lower_str(opts.list_presets_filter) == "autocompletion" {
+            return write_text(misc_text("presets_auto"))
+        };
+        return write_text(presets_text())
+    };
+    if opts.list_config_paths {
+        return write_text(config_paths_text())
+    };
+    if opts.list_data_paths {
+        return write_text(data_paths_text())
+    };
+    if opts.key_language == "__auto__" {
+        let raw = first_env(["LC_ALL", "LANG", "LC_TIME"])
+        let code = try { resolve_language_code(raw, true)? } catch { BadArg { .. } => "en".clone() }
+        opts.key_language = code
+    };
     let modules = selected_modules(opts)
-    if opts.structure_given {
+    if opts.structure_cli {
         for name in opts.structure {
             if std.text.ascii_lower_str(name) == "command" {
                 std.sys.Stdio.eprintln("Error: module `command` is not supported with `--structure`")
@@ -189,60 +490,105 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
         }
     };
     if opts.json {
-        return write_text(render_json(modules))
+        return write_text(render_json(modules, opts))
     };
-    let use_color: bool = if opts.pipe || opts.json {
+    let use_color: bool = if opts.json {
         false
-    } else if opts.color_mode == .Always {
-        true
-    } else if opts.color_mode == .Never {
-        false
+    } else if opts.pipe_explicit {
+        !opts.pipe
     } else {
         auto_color(.Auto)
     };
-    let render_opts = Options {
-        color: use_color,
-        color_mode: opts.color_mode,
-        color_explicit: opts.color_explicit,
-        logo: opts.logo,
-        logo_explicit: opts.logo_explicit,
-        logo_name: opts.logo_name.clone(),
-        json: false,
-        pipe: opts.pipe,
-        help: false,
-        version: false,
-        version_raw: false,
-        print_structure: false,
-        list_modules: false,
-        list_features: false,
-        list_logos: false,
-        structure: [],
-        structure_given: false,
-        key_value_separator: opts.key_value_separator.clone(),
-        show_errors: opts.show_errors,
-        config_path: .None,
-        key_overrides: opts.key_overrides.clone(),
-        format_overrides: opts.format_overrides.clone(),
-    }
-    let cache: DesktopCache = if needs_desktop(modules) { prepare_desktop() } else { empty_desktop() }
-    let all_rows: Vec<Row> = Vec.new()
-    for name in modules {
-        let rows = module_text(name, render_opts, cache)
-        for r in rows {
-            all_rows.push(r.clone())
-        }
-    };
+    opts.color = use_color
     let logo_opt: Option<Logo> = if opts.logo {
-        if opts.logo_name.len() > 0 {
-            .Some(logo_by_name(opts.logo_name))
+        if opts.logo_type == "file" || opts.logo_type == "file-raw" || opts.logo_type == "data" || opts.logo_type == "data-raw" {
+            let content = if opts.logo_type == "file" || opts.logo_type == "file-raw" {
+                read_optional(opts.logo_name)
+            } else { opts.logo_name.clone() };
+            let raw = opts.logo_type == "file-raw" || opts.logo_type == "data-raw"
+            let os = detect_os()
+            let pal = logo_template_palette(os.id.clone())
+            let plain = if raw { content.clone() } else { std.text.join(parse_logo_pipe_lines(content.clone()), "\n") }
+            let lines: Vec<str> = Vec.new()
+            for line in plain.split("\n") { lines.push(line.clone()) }
+            let colored: Vec<str> = if opts.color {
+                if raw {
+                    let cl: Vec<str> = Vec.new()
+                    for line in plain.split("\n") {
+                        if line.len() == 0 { cl.push("".clone()) }
+                        else if opts.bright_color { cl.push("\x1b[1m${line}\x1b[m") } else { cl.push("${line}\x1b[m") }
+                    };
+                    cl
+                } else {
+                    parse_logo_colored_lines(content.clone(), pal.clone(), opts.bright_color)
+                }
+            } else { Vec.new() }
+            let det = logo_color_lookup(os.id.clone())
+            let kc = "36".clone()
+            let tc = "36".clone()
+            if det.len() > 0 {
+                let nl0 = try { det.find("\n")? } catch { std.NotFound { .. } => det.len() }
+                let head0 = det[0..nl0].clone()
+                let hp = head0.split("\t")
+                if hp.len() >= 2 { kc = hp[0].clone(); tc = hp[1].clone() }
+            };
+            .Some(Logo { lines, colored_lines: colored, key_color: kc, title_color: tc, raw_lines: raw, source_name: "".clone() })
+        } else if opts.logo_name.len() > 0 {
+            if opts.logo_small {
+                if try_logo_by_name("${opts.logo_name}_small") is .Some(lg) { .Some(lg) } else { .Some(logo_by_name(opts.logo_name)) }
+            } else {
+                .Some(logo_by_name(opts.logo_name))
+            }
         } else {
             let os = detect_os()
-            .Some(logo_for(os.id, os.name))
+            if opts.logo_small {
+                if try_logo_by_name("${os.id}_small") is .Some(lg) { .Some(lg) } else { .Some(logo_for(os.id, os.name)) }
+            } else {
+                .Some(logo_for(os.id, os.name))
+            }
         }
     } else {
         .None
     };
-    let text = render_rows(all_rows, render_opts, logo_opt)
+    if opts.logo_position == "auto" && logo_opt is .Some(lg0) {
+        let (cols, _, _, _) = terminal_size()
+        let lw = logo_width(lg0) + opts.logo_padding_left
+        let total = lw + opts.logo_padding_right
+        if cols == 0 || (total <= cols && cols - total >= 32) { opts.logo_position = "left".clone() } else { opts.logo_position = "top".clone() }
+    };
+    if opts.logo_colors.len() > 0 && logo_opt is .Some(lg0) {
+        let lg1 = recolor_logo(lg0.clone(), opts.logo_colors.clone(), opts.bright_color)
+        logo_opt = .Some(lg1)
+    };
+    if opts.color && logo_opt is .Some(lg) {
+        let kc = lg.key_color.clone()
+        let tc = lg.title_color.clone()
+        let key_explicit = false
+        if opts.color_keys is .Some(v) { if v.len() > 0 { key_explicit = true } };
+        if !key_explicit && kc.len() > 0 { opts.color_keys = .Some(kc.clone()) };
+        let title_explicit = false
+        if opts.color_title is .Some(v) { if v.len() > 0 { title_explicit = true } };
+        if !title_explicit && tc.len() > 0 { opts.color_title = .Some(tc.clone()) };
+    };
+    let cache: DesktopCache = if needs_desktop(modules) { prepare_desktop() } else { empty_desktop() }
+    let all_rows: Vec<Row> = Vec.new()
+    let prev_success = false
+    for idx in 0..modules.len() {
+        let name = modules[idx]
+        let mcfg = module_cfg_for(name, opts, idx)
+        if mcfg is .Some(cm) {
+            if cm.condition_succeeded is .Some(expect) {
+                if prev_success != expect { continue }
+            }
+        };
+        let eff = module_effective_opts(opts, name, mcfg)
+        let rows = module_text(name, eff, cache, mcfg)
+        prev_success = rows.len() > 0
+        for r in rows {
+            all_rows.push(r.clone())
+        }
+    };
+    let text = render_rows(all_rows, opts, logo_opt)
     write_text(text)
 }
 

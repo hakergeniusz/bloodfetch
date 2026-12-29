@@ -11,11 +11,25 @@ pub extern service Gio {
     fn terminal_size() -> i64 = "bf_terminal_size"
     fn realpath(path: std.ffi.CStr, out: [u8]) -> i32 = "bf_realpath"
     fn logo_lookup(name: std.ffi.CStr, out: [u8]) -> i32 = "bf_logo_lookup"
+    fn logo_color_lookup(name: std.ffi.CStr, out: [u8]) -> i32 = "bf_logo_color_lookup"
+    fn logo_template_lookup(name: std.ffi.CStr, out: [u8]) -> i32 = "bf_logo_template_lookup"
     fn drm_current(out: [u8]) -> i32 = "bf_drm_current"
     fn dconf_lookup(key: std.ffi.CStr, out: [u8]) -> i32 = "bf_dconf_lookup"
     fn readdir_csv(path: std.ffi.CStr, out: [u8]) -> i32 = "bf_readdir_csv"
     fn camera_info(index: i32, out: [u8]) -> i32 = "bf_camera_info"
     fn mutter_mode(out: [u8]) -> i32 = "bf_mutter_mode"
+    fn run_cmd(cmd: std.ffi.CStr, out: [u8]) -> i32 = "bf_run_cmd"
+    fn opencl_info(out: [u8]) -> i32 = "bf_opencl_info"
+    fn codec_info(out: [u8]) -> i32 = "bf_codec_info"
+    fn wifi_info(out: [u8]) -> i32 = "bf_wifi_info"
+    fn brightness_info(out: [u8]) -> i32 = "bf_brightness_info"
+    fn set_ddcci_enabled(v: i32) = "bf_set_ddcci_enabled"
+    fn run_command(shell: std.ffi.CStr, param: std.ffi.CStr, text: std.ffi.CStr, out: [u8]) -> i32 = "bf_run_command"
+    fn help_raw(out: [u8]) -> i32 = "bf_help_raw"
+    fn option_help(cmd: std.ffi.CStr, out: [u8]) -> i32 = "bf_option_help"
+    fn misc_text(name: std.ffi.CStr, out: [u8]) -> i32 = "bf_misc_text"
+    fn display_name(mod: std.ffi.CStr, lang: std.ffi.CStr, out: [u8]) -> i32 = "bf_display_name"
+    fn read_stdin(out: [u8]) -> i32 = "bf_read_stdin"
 }
 
 priv fn cstr(s: str) -> std.ffi.CStr needs { std.mem.Arena } {
@@ -199,4 +213,131 @@ pub fn camera_info(index: u64) -> Option<str> needs { Gio } {
     let len: u64 = 0
     while len < buf.len() && buf[len] != 0 { len += 1 }
     .Some(std.text.from_utf8_slice(buf[0..len]) ?? "")
+}
+
+
+pub fn run_cmd(cmd_text: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 524288u64]
+    let ccmd = try { std.ffi.CStr.from_str(cmd_text)? } catch { std.Malformed { .. } => return "" }
+    let _ = Gio.run_cmd(ccmd, buf)
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn opencl_info() -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 65536u64]
+    if Gio.opencl_info(buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn codec_info() -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 65536u64]
+    if Gio.codec_info(buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn wifi_info() -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 65536u64]
+    if Gio.wifi_info(buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+
+pub fn set_ddcci_enabled(enabled: bool) needs { Gio } {
+    Gio.set_ddcci_enabled(if enabled { 1 } else { 0 })
+}
+
+pub fn brightness_info() -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 16384u64]
+    if Gio.brightness_info(buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+
+pub fn run_command(shell: str, param: str, text: str) -> (str, i64) needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 524288u64]
+    let cshell = try { std.ffi.CStr.from_str(shell)? } catch { std.Malformed { .. } => return ("".clone(), 127) }
+    let cparam = try { std.ffi.CStr.from_str(param)? } catch { std.Malformed { .. } => c"" }
+    let ctext = try { std.ffi.CStr.from_str(text)? } catch { std.Malformed { .. } => return ("".clone(), 127) }
+    let rc = Gio.run_command(cshell, cparam, ctext, buf).to_i64()
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    let out = std.text.from_utf8_slice(buf[0..len]) ?? ""
+    (out, rc)
+}
+
+
+pub fn help_raw_text() -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 65536u64]
+    if Gio.help_raw(buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn option_help_text(cmd: str) -> Option<str> needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 65536u64]
+    let ccmd = try { std.ffi.CStr.from_str(cmd)? } catch { std.Malformed { .. } => return .None }
+    if Gio.option_help(ccmd, buf) == 0 { return .None }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    .Some(std.text.from_utf8_slice(buf[0..len]) ?? "")
+}
+
+
+pub fn logo_color_lookup(name: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 65536u64]
+    let cname = try { std.ffi.CStr.from_str(name)? } catch { std.Malformed { .. } => return "" }
+    if Gio.logo_color_lookup(cname, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+
+pub fn misc_text(kind: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 131072u64]
+    let ckind = try { std.ffi.CStr.from_str(kind)? } catch { std.Malformed { .. } => return "" }
+    if Gio.misc_text(ckind, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn read_stdin_text() -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 524288u64]
+    let _ = Gio.read_stdin(buf)
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+
+pub fn logo_template_lookup(name: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 65536u64]
+    let cname = try { std.ffi.CStr.from_str(name)? } catch { std.Malformed { .. } => return "" }
+    if Gio.logo_template_lookup(cname, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+
+pub fn display_name_text(module: str, lang: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 512u64]
+    let cmod = try { std.ffi.CStr.from_str(module)? } catch { std.Malformed { .. } => return "" }
+    let clang = try { std.ffi.CStr.from_str(lang)? } catch { std.Malformed { .. } => return "" }
+    if Gio.display_name(cmod, clang, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
 }

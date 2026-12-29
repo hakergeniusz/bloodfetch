@@ -30,6 +30,10 @@ pub fn Row.raw(value: str) -> Row {
     Row { key: .None, value: value.clone(), kind: .Raw }
 }
 
+pub fn Row.error(key: str, value: str) -> Row {
+    Row { key: .Some(key.clone()), value: value.clone(), kind: .Error }
+}
+
 pub struct OsData {
     pub build_id: str
     pub codename: str

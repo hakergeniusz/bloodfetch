@@ -43,10 +43,12 @@ pub fn color_enabled(
 
 /// ffDurationAppendNum with default display options (full words,
 /// space before unit, no abbreviation).
-pub fn format_duration_secs(total_seconds: u64) -> str {
+pub fn format_duration_custom(total_seconds: u64, abbreviated: bool, space_mode: str) -> str {
+    let sp = space_mode != "never"
     if total_seconds < 60 {
-        let unit: str = if total_seconds == 1 { "second" } else { "seconds" }
-        return "${total_seconds} $unit"
+        let unit = if abbreviated { "sec" } else { "second" }
+        let plural = if total_seconds != 1 { "s" } else { "" }
+        return if sp { "${total_seconds} ${unit}${plural}" } else { "${total_seconds}${unit}${plural}" }
     };
     let total: u64 = total_seconds
     let seconds: u64 = total % 60
@@ -61,27 +63,106 @@ pub fn format_duration_secs(total_seconds: u64) -> str {
     let days: u64 = total
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     if days > 0 {
-        b.push_str("${days} ")
-        b.push_str(if days == 1 { "day" } else { "days" })
-        if days >= 100 {
-            b.push_str("(!)")
-        }
-        if hours > 0 || minutes > 0 {
-            b.push_str(", ")
+        b.push_str("${days}")
+        if sp { b.push_byte(' ') }
+        if abbreviated {
+            b.push_byte('d')
+            if hours > 0 || minutes > 0 { b.push_byte(' ') }
+        } else {
+            b.push_str(if days == 1 { "day" } else { "days" })
+            if days >= 100 { b.push_str("(!)") }
+            if hours > 0 || minutes > 0 { b.push_str(", ") }
         }
     };
     if hours > 0 {
-        b.push_str("${hours} ")
-        b.push_str(if hours == 1 { "hour" } else { "hours" })
-        if minutes > 0 {
-            b.push_str(", ")
+        b.push_str("${hours}")
+        if sp { b.push_byte(' ') }
+        if abbreviated {
+            b.push_byte('h')
+            if minutes > 0 { b.push_byte(' ') }
+        } else {
+            b.push_str(if hours == 1 { "hour" } else { "hours" })
+            if minutes > 0 { b.push_str(", ") }
         }
     };
     if minutes > 0 {
-        b.push_str("${minutes} ")
-        b.push_str(if minutes == 1 { "min" } else { "mins" })
+        b.push_str("${minutes}")
+        if sp { b.push_byte(' ') }
+        if abbreviated { b.push_byte('m') } else { b.push_str(if minutes == 1 { "min" } else { "mins" }) }
     };
     b.to_str() ?? ""
+}
+
+pub fn format_size_custom(bytes: u64, ndigits: u64, binary_prefix: str, max_prefix: u64, space_mode: str) -> str {
+    let iec: [str] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"]
+    let si: [str] = ["B", "kB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"]
+    let jedec: [str] = ["B", "KB", "MB", "GB", "TB"]
+    let base: f64 = if binary_prefix == "si" { 1000.0 } else { 1024.0 }
+    let base_u: u64 = if binary_prefix == "si" { 1000 } else { 1024 }
+    let table_len: u64 = if binary_prefix == "jedec" { 5 } else { 9 }
+    let pref: str = if binary_prefix == "si" { "si" } else if binary_prefix == "jedec" { "jedec" } else { "iec" }
+    let size = bytes.to_f64()
+    let counter: u64 = 0
+    while size >= base && counter < max_prefix && counter + 1 < table_len {
+        size = size / base
+        counter += 1
+    };
+    let scale: u64 = 1
+    for _ in 0..ndigits { scale *= 10 }
+    if counter > 0 && counter < max_prefix && counter + 1 < table_len {
+        let scaled = (size * scale.to_f64() + 0.5).to_u64()
+        if scaled >= base_u * scale {
+            size = size / base
+            counter += 1
+        }
+    };
+    let out = ""
+    if counter == 0 {
+        out = "${bytes}"
+    } else if ndigits == 0 {
+        out = "${(size + 0.5).to_u64()}"
+    } else {
+        let scaled = (size * scale.to_f64() + 0.5).to_u64()
+        let whole = scaled / scale
+        let frac_u = scaled % scale
+        let frac_s = "${frac_u}"
+        let pad = ndigits
+        if pad > frac_s.len() { pad -= frac_s.len() } else { pad = 0 }
+        out = "${whole}.${std.text.repeat("0", pad)}${frac_s}"
+    };
+    let unit = if pref == "si" { si[counter] } else if pref == "jedec" { jedec[counter] } else { iec[counter] }
+    if space_mode != "never" { out = "${out} " };
+    "${out}${unit}"
+}
+
+pub fn format_freq_custom(mhz: u64, ndigits: i64, space_mode: str) -> str {
+    if mhz == 0 { return "" }
+    let sp = space_mode != "never"
+    if ndigits >= 0 {
+        let n = ndigits.to_u64()
+        let scale: u64 = 1
+        for _ in 0..n { scale *= 10 }
+        let scaled = (mhz.to_f64() / 1000.0 * scale.to_f64() + 0.5).to_u64()
+        let whole = scaled / scale
+        let text = ""
+        if n == 0 {
+            text = "${whole}"
+        } else {
+            let frac = scaled % scale
+            let frac_s = "${frac}"
+            let pad = n
+            if pad > frac_s.len() { pad -= frac_s.len() } else { pad = 0 }
+            text = "${whole}.${std.text.repeat("0", pad)}${frac_s}"
+        };
+        if sp { return "${text} GHz" };
+        return "${text}GHz"
+    };
+    if sp { return "${mhz} MHz" };
+    "${mhz}MHz"
+}
+
+pub fn format_duration_secs(total_seconds: u64) -> str {
+    format_duration_custom(total_seconds, false, "default")
 }
 
 pub fn format_duration_ms(ms: u64) -> str {
@@ -91,21 +172,7 @@ pub fn format_duration_ms(ms: u64) -> str {
 /// ffSizeAppendNum with default IEC binary prefixes, 2 decimals, trailing
 /// zeros kept.
 pub fn format_size(bytes: u64) -> str {
-    if bytes < 1024 {
-        return "${bytes} B"
-    };
-    let units: [str] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"]
-    let div: u64 = 1024
-    let unit_idx: u64 = 0
-    while unit_idx + 1 < units.len() && bytes / div >= 1024 {
-        div *= 1024
-        unit_idx += 1
-    };
-    let scaled: u64 = (bytes * 100 + div / 2) / div
-    let whole: u64 = scaled / 100
-    let frac: u64 = scaled % 100
-    let frac_text: str = if frac < 10 { "0${frac}" } else { "$frac" }
-    "${whole}.${frac_text} ${units[unit_idx]}"
+    format_size_custom(bytes, 2, "iec", 8, "default")
 }
 
 pub fn format_percent(used: u64, total: u64) -> str {
@@ -123,14 +190,7 @@ pub fn format_percent(used: u64, total: u64) -> str {
 }
 
 pub fn format_freq(mhz: u64) -> str {
-    if mhz == 0 {
-        return ""
-    };
-    let scaled: u64 = (mhz * 100 + 500) / 1000
-    let whole: u64 = scaled / 100
-    let frac: u64 = scaled % 100
-    let frac_text: str = if frac < 10 { "0${frac}" } else { "$frac" }
-    "${whole}.${frac_text} GHz"
+    format_freq_custom(mhz, 2, "default")
 }
 
 pub fn format_freq_no_suffix(mhz: u64) -> str {

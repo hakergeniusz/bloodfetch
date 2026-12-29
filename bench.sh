@@ -37,7 +37,7 @@ def validate_plain(text):
     if sum(1 for line in text.splitlines() if ":" in line) < 3:
         raise SystemExit("plain output looks empty/invalid")
 
-my_plain = run_capture([bfetch, "--plain"])
+my_plain = run_capture([bfetch, "--pipe"])
 my_json = run_capture([bfetch, "--json"])
 my_default = run_capture([bfetch])
 if my_plain.returncode != 0 or my_json.returncode != 0 or my_default.returncode != 0:
@@ -79,7 +79,7 @@ def timed(cmd):
     return dt
 
 workloads = [
-    ("plain", [bfetch, "--plain"], lambda r: [r, "--pipe", "--logo", "none"]),
+    ("plain", [bfetch, "--pipe"], lambda r: [r, "--pipe", "--logo", "none"]),
     ("json", [bfetch, "--json"], lambda r: [r, "--format", "json", "--pipe", "--logo", "none"]),
     ("default", [bfetch], lambda r: [r]),
 ]

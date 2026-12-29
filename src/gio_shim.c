@@ -706,3 +706,1002 @@ int bf_camera_info(int index, char *out, unsigned long cap) {
     snprintf(out, cap, "%s\n%s\n%s\n%u\n%u", (char *)capv.card, (char *)capv.bus_info, cs, fmt.fmt.pix.width, fmt.fmt.pix.height);
     return 1;
 }
+
+/* ---- generic command capture, OpenCL, codec, wifi helpers ---- */
+#include <stdlib.h>
+#include <dirent.h>
+#include <sys/socket.h>
+#include <sys/poll.h>
+#include <linux/netlink.h>
+#include <linux/genetlink.h>
+#include <linux/nl80211.h>
+
+int bf_run_cmd(const char *cmd, char *out, unsigned long cap) {
+    if (!cmd || !out || cap == 0) return -1;
+    out[0] = 0;
+    FILE *f = popen(cmd, "r");
+    if (!f) return -1;
+    size_t used = 0;
+    while (used + 1 < cap) {
+        size_t n = fread(out + used, 1, cap - 1 - used, f);
+        if (n == 0) break;
+        used += n;
+    }
+    out[used] = 0;
+    pclose(f);
+    return 0;
+}
+
+static const char *bf_pci_vendor(unsigned int id) {
+    switch (id) {
+        case 0x106b: return "Apple";
+        case 0x1002: case 0x1022: case 0x1dd8: return "AMD";
+        case 0x8086: case 0x8087: case 0x03e7: return "Intel";
+        case 0x0955: case 0x10de: case 0x12d2: return "NVIDIA";
+        case 0x1ed5: return "Moore Threads";
+        case 0x17cb: case 0x5143: return "Qualcomm";
+        case 0x14c3: return "MTK";
+        case 0x15ad: return "VMware";
+        case 0x1af4: return "RedHat";
+        case 0x1ab8: return "Parallels";
+        case 0x1414: return "Microsoft";
+        case 0x108e: return "Oracle";
+        case 0x182f: case 0x14e4: return "Broadcom";
+        case 0x0014: return "Loongson";
+        case 0x0731: return "Jingjia Micro";
+        case 0x19e5: return "Huawei";
+        case 0x1d17: return "Zhaoxin";
+        case 0x1234: return "QEMU";
+        default: return NULL;
+    }
+}
+
+typedef int cl_int;
+typedef unsigned int cl_uint;
+typedef unsigned long cl_ulong;
+typedef unsigned long cl_bitfield;
+typedef int (*cl_get_platform_ids_fn)(cl_uint, void **, cl_uint *);
+typedef int (*cl_get_platform_info_fn)(void *, cl_uint, size_t, void *, size_t *);
+typedef int (*cl_get_device_ids_fn)(void *, cl_ulong, cl_uint, void **, cl_uint *);
+typedef int (*cl_get_device_info_fn)(void *, cl_uint, size_t, void *, size_t *);
+
+int bf_opencl_info(char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    void *h = dlopen("libOpenCL.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (!h) h = dlopen("libOpenCL.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!h) return 0;
+    cl_get_platform_ids_fn get_platform_ids = (cl_get_platform_ids_fn)dlsym(h, "clGetPlatformIDs");
+    cl_get_platform_info_fn get_platform_info = (cl_get_platform_info_fn)dlsym(h, "clGetPlatformInfo");
+    cl_get_device_ids_fn get_device_ids = (cl_get_device_ids_fn)dlsym(h, "clGetDeviceIDs");
+    cl_get_device_info_fn get_device_info = (cl_get_device_info_fn)dlsym(h, "clGetDeviceInfo");
+    if (!get_platform_ids || !get_platform_info || !get_device_ids || !get_device_info) { dlclose(h); return 0; }
+    void *platforms[32];
+    cl_uint num_platforms = 0;
+    if (get_platform_ids(32, platforms, &num_platforms) != 0 || num_platforms == 0) { dlclose(h); return 0; }
+    char version[512] = "";
+    char pname[512] = "";
+    char pvendor[512] = "";
+    size_t used = 0;
+    for (cl_uint pi = 0; pi < num_platforms && pi < 32; pi++) {
+        void *plat = platforms[pi];
+        char rawver[512] = "";
+        if (get_platform_info(plat, 0x0901, sizeof(rawver), rawver, NULL) != 0) continue;
+        char pretty[512];
+        const char *p = rawver;
+        if (strncasecmp(p, "OpenCL ", 7) == 0) p += 7;
+        snprintf(pretty, sizeof(pretty), "%s", p);
+        size_t plen = strlen(pretty);
+        while (plen > 0 && (pretty[plen-1] == ' ')) pretty[--plen] = 0;
+        while (*pretty == ' ') memmove(pretty, pretty + 1, strlen(pretty));
+        if (strcmp(version, rawver) < 0) {
+            snprintf(version, sizeof(version), "%s", pretty);
+            char tbuf[512];
+            if (get_platform_info(plat, 0x0902, sizeof(tbuf), tbuf, NULL) == 0) snprintf(pname, sizeof(pname), "%s", tbuf);
+            else pname[0] = 0;
+            if (get_platform_info(plat, 0x0903, sizeof(tbuf), tbuf, NULL) == 0) snprintf(pvendor, sizeof(pvendor), "%s", tbuf);
+            else pvendor[0] = 0;
+        }
+        void *devices[32];
+        cl_uint num_devices = 32;
+        if (get_device_ids(plat, 1UL << 2, 32, devices, &num_devices) != 0) continue;
+        for (cl_uint di = 0; di < num_devices && di < 32; di++) {
+            void *dev = devices[di];
+            char dname[512] = "";
+            if (get_device_info(dev, 0x102B, sizeof(dname), dname, NULL) != 0) continue;
+            char dvendor[512] = "";
+            char driver[512] = "";
+            char dver[512] = "";
+            get_device_info(dev, 0x102C, sizeof(dvendor), dvendor, NULL);
+            get_device_info(dev, 0x102D, sizeof(driver), driver, NULL);
+            get_device_info(dev, 0x102F, sizeof(dver), dver, NULL);
+            size_t dl = strlen(dver);
+            while (dl > 0 && dver[dl-1] == ' ') dver[--dl] = 0;
+            if (dl == 0) snprintf(dver, sizeof(dver), "OpenCL");
+            cl_uint vendor_id = 0;
+            int has_vendor_id = get_device_info(dev, 0x1001, sizeof(vendor_id), &vendor_id, NULL) == 0;
+            const char *vendor = has_vendor_id ? bf_pci_vendor(vendor_id & 0xffff) : NULL;
+            if (!vendor) vendor = dvendor;
+            char *sp = strchr(driver, ' ');
+            const char *driver_out = (sp && sp[1]) ? sp + 1 : driver;
+            cl_uint units = 0;
+            int has_units = get_device_info(dev, 0x1002, sizeof(units), &units, NULL) == 0;
+            cl_uint freq = 0;
+            get_device_info(dev, 0x100C, sizeof(freq), &freq, NULL);
+            cl_uint unified = 0;
+            int has_unified = get_device_info(dev, 0x1035, sizeof(unified), &unified, NULL) == 0;
+            cl_ulong mem = 0;
+            int has_mem = get_device_info(dev, 0x101F, sizeof(mem), &mem, NULL) == 0;
+            const char *type = has_unified ? (unified ? "Integrated" : "Discrete") : "Unknown";
+            int n = snprintf(out + used, used < cap ? cap - used : 0,
+                "G\t%llu\t%s\t%s\t%s\t%s\t%s\t%s\t%u\t%u\t%llu\n",
+                (unsigned long long)(uintptr_t)dev, type, vendor, dname, driver_out, dver,
+                has_units ? "" : "-", has_units ? units : 0, freq,
+                has_mem ? (unsigned long long)mem : 0ULL);
+            if (n > 0 && used + (size_t)n < cap) used += (size_t)n; else break;
+        }
+    }
+    if (version[0] || pname[0]) {
+        char line[2048];
+        int n = snprintf(line, sizeof(line), "P\t%s\t%s\t%s\n", version, pname, pvendor);
+        if (n > 0 && used + (size_t)n < cap) {
+            memmove(out + n, out, used);
+            memcpy(out, line, (size_t)n);
+            used += (size_t)n;
+        }
+    }
+    out[used] = 0;
+    dlclose(h);
+    return 1;
+}
+
+typedef void *(*va_get_display_drm_fn)(int);
+typedef int (*va_initialize_fn)(void *, int *, int *);
+typedef int (*va_terminate_fn)(void *);
+typedef int (*va_max_num_fn)(void *);
+typedef int (*va_query_profiles_fn)(void *, int *, int *);
+typedef int (*va_query_entrypoints_fn)(void *, int, int *, int *);
+typedef const char *(*va_query_vendor_fn)(void *);
+typedef int (*va_get_config_attrs_fn)(void *, int, int, void *, int);
+
+struct bf_va_attrib { int type; unsigned int value; };
+
+static unsigned int bf_va_profile_type(int profile) {
+    switch (profile) {
+        case 11: return 1u << 2;
+        case 12: return 1u << 3;
+        case 0: case 1: return 1u << 5;
+        case 2: case 3: case 4: return 1u << 6;
+        case 5: case 6: case 7: case 13: case 15: case 16: case 36: case 40: return 1u << 7;
+        case 8: case 9: case 10: return 1u << 10;
+        case 14: return 1u << 11;
+        case 17: case 18: case 23: case 24: case 25: case 26: case 27: case 28: case 29: case 30: case 31: case 34: return 1u << 12;
+        case 19: case 20: case 21: case 22: return 1u << 13;
+        case 32: case 33: case 39: return 1u << 14;
+        case 37: case 38: return 1u << 15;
+        default: return 0;
+    }
+}
+
+static int bf_va_entrypoint_show(int ep) {
+    if (ep == 1 || ep == 3 || ep == 4) return 1;
+    if (ep == 6 || ep == 8 || ep == 11) return 2;
+    return 0;
+}
+
+static int bf_va_profile_has_output(va_query_entrypoints_fn qep, va_get_config_attrs_fn gca,
+        void *display, int maxep, int *eps, int profile, int want_type) {
+    int num = maxep;
+    if (qep(display, profile, eps, &num) != 0 || num <= 0) return 0;
+    if (num > maxep) num = maxep;
+    for (int i = 0; i < num; i++) {
+        if (bf_va_entrypoint_show(eps[i]) != want_type) continue;
+        struct bf_va_attrib attrib;
+        attrib.type = 0; attrib.value = 0;
+        if (gca(display, profile, eps[i], &attrib, 1) == 0 &&
+            attrib.value != 0x80000000u && attrib.value != 0) return 1;
+    }
+    return 0;
+}
+
+int bf_codec_info(char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    void *vah = dlopen("libva.so.2", RTLD_LAZY | RTLD_LOCAL);
+    if (!vah) vah = dlopen("libva.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!vah) return 0;
+    void *drmh = dlopen("libva-drm.so.2", RTLD_LAZY | RTLD_LOCAL);
+    if (!drmh) drmh = dlopen("libva-drm.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!drmh) { dlclose(vah); return 0; }
+    va_get_display_drm_fn get_display = (va_get_display_drm_fn)dlsym(drmh, "vaGetDisplayDRM");
+    va_initialize_fn init = (va_initialize_fn)dlsym(vah, "vaInitialize");
+    va_terminate_fn terminate = (va_terminate_fn)dlsym(vah, "vaTerminate");
+    va_max_num_fn max_profiles = (va_max_num_fn)dlsym(vah, "vaMaxNumProfiles");
+    va_max_num_fn max_entrypoints = (va_max_num_fn)dlsym(vah, "vaMaxNumEntrypoints");
+    va_query_profiles_fn query_profiles = (va_query_profiles_fn)dlsym(vah, "vaQueryConfigProfiles");
+    va_query_entrypoints_fn query_entrypoints = (va_query_entrypoints_fn)dlsym(vah, "vaQueryConfigEntrypoints");
+    va_query_vendor_fn query_vendor = (va_query_vendor_fn)dlsym(vah, "vaQueryVendorString");
+    va_get_config_attrs_fn get_attrs = (va_get_config_attrs_fn)dlsym(vah, "vaGetConfigAttributes");
+    if (!get_display || !init || !terminate || !max_profiles || !max_entrypoints ||
+        !query_profiles || !query_entrypoints || !query_vendor || !get_attrs) {
+        dlclose(drmh); dlclose(vah); return 0;
+    }
+    DIR *dir = opendir("/dev/dri");
+    if (!dir) { dlclose(drmh); dlclose(vah); return 0; }
+    char *names[64];
+    int nnames = 0;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL && nnames < 64) {
+        if (strncmp(ent->d_name, "renderD", 7) == 0) names[nnames++] = strdup(ent->d_name);
+    }
+    closedir(dir);
+    for (int a = 0; a < nnames; a++) for (int b = a + 1; b < nnames; b++) {
+        if (strcmp(names[a], names[b]) > 0) { char *t = names[a]; names[a] = names[b]; names[b] = t; }
+    }
+    int initialized = 0;
+    size_t used = 0;
+    for (int ni = 0; ni < nnames; ni++) {
+        char path[128];
+        snprintf(path, sizeof(path), "/dev/dri/%s", names[ni]);
+        int fd = open(path, O_RDWR | O_CLOEXEC);
+        if (fd < 0) continue;
+        void *display = get_display(fd);
+        if (!display) { close(fd); continue; }
+        int major = 0, minor = 0;
+        if (init(display, &major, &minor) != 0) { terminate(display); close(fd); continue; }
+        int maxp = max_profiles(display);
+        int maxep = max_entrypoints(display);
+        if (maxp <= 0 || maxep <= 0) { terminate(display); close(fd); continue; }
+        int *profiles = (int *)calloc((size_t)maxp, sizeof(int));
+        int *eps = (int *)calloc((size_t)maxep, sizeof(int));
+        int nump = maxp;
+        if (!profiles || !eps) { free(profiles); free(eps); terminate(display); close(fd); continue; }
+        if (query_profiles(display, profiles, &nump) == 0) {
+            unsigned int decoders = 0, encoders = 0;
+            if (nump > maxp) nump = maxp;
+            for (int i = 0; i < nump; i++) {
+                unsigned int type = bf_va_profile_type(profiles[i]);
+                if ((decoders & type) == 0 && bf_va_profile_has_output(query_entrypoints, get_attrs, display, maxep, eps, profiles[i], 1) && type) decoders |= type;
+                if ((encoders & type) == 0 && bf_va_profile_has_output(query_entrypoints, get_attrs, display, maxep, eps, profiles[i], 2) && type) encoders |= type;
+            }
+            if (decoders || encoders) {
+                const char *gpu = query_vendor(display);
+                int n = snprintf(out + used, cap - used, "C\t%s\t%u\t%u\n", gpu ? gpu : "", encoders, decoders);
+                if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
+            }
+        }
+        free(profiles); free(eps);
+        terminate(display);
+        initialized = 1;
+        close(fd);
+    }
+    for (int i = 0; i < nnames; i++) free(names[i]);
+    dlclose(drmh); dlclose(vah);
+    return initialized ? 1 : 0;
+}
+
+/* ---- nl80211 wifi detection ---- */
+struct bf_nl {
+    int fd;
+    unsigned int port_id;
+    unsigned int seq;
+    unsigned short family_id;
+};
+
+static void bf_put_nlmsg(unsigned char *buf, size_t *len, unsigned short type, unsigned short flags, unsigned int seq, unsigned int pid) {
+    struct nlmsghdr h;
+    memset(&h, 0, sizeof(h));
+    h.nlmsg_len = 0;
+    h.nlmsg_type = type;
+    h.nlmsg_flags = flags;
+    h.nlmsg_seq = seq;
+    h.nlmsg_pid = pid;
+    memcpy(buf + *len, &h, sizeof(h));
+    *len += sizeof(h);
+}
+static void bf_patch_len(unsigned char *buf, size_t len) {
+    unsigned int l = (unsigned int)len;
+    memcpy(buf, &l, 4);
+}
+static void bf_put_genl(unsigned char *buf, size_t *len, unsigned char cmd, unsigned char ver) {
+    buf[*len] = cmd; buf[*len+1] = ver; buf[*len+2] = 0; buf[*len+3] = 0;
+    *len += 4;
+}
+static void bf_put_attr(unsigned char *buf, size_t *len, unsigned short type, const void *data, size_t dlen) {
+    unsigned short l = (unsigned short)(4 + dlen);
+    memcpy(buf + *len, &l, 2);
+    memcpy(buf + *len + 2, &type, 2);
+    if (dlen) memcpy(buf + *len + 4, data, dlen);
+    *len += 4 + dlen;
+    size_t pad = (4 - (l % 4)) % 4;
+    while (pad--) buf[(*len)++] = 0;
+}
+static unsigned int bf_read_u32(const unsigned char *p) { unsigned int v; memcpy(&v, p, 4); return v; }
+static int bf_read_i32(const unsigned char *p) { int v; memcpy(&v, p, 4); return v; }
+static unsigned short bf_read_u16(const unsigned char *p) { unsigned short v; memcpy(&v, p, 2); return v; }
+
+static int bf_nl_send(int fd, const unsigned char *buf, size_t len) {
+    struct sockaddr_nl sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.nl_family = AF_NETLINK;
+    return sendto(fd, buf, len, 0, (struct sockaddr *)&sa, sizeof(sa)) == (ssize_t)len;
+}
+static int bf_nl_recv(int fd, unsigned char *buf, size_t cap) {
+    struct pollfd pfd;
+    pfd.fd = fd; pfd.events = POLLIN;
+    if (poll(&pfd, 1, 250) <= 0) return -1;
+    ssize_t n = recvfrom(fd, buf, cap, 0, NULL, NULL);
+    return n > 0 ? (int)n : -1;
+}
+
+typedef int (*bf_attr_cb)(unsigned short type, const unsigned char *data, size_t len, void *ctx);
+static int bf_each_attr(const unsigned char *p, size_t remain, bf_attr_cb cb, void *ctx) {
+    while (remain >= 4) {
+        unsigned short len = bf_read_u16(p);
+        unsigned short type = bf_read_u16(p + 2) & 0x3fff;
+        if (len < 4 || len > remain) return 0;
+        if (cb(type, p + 4, len - 4, ctx)) return 1;
+        size_t aligned = (len + 3) & ~3u;
+        if (aligned > remain) break;
+        p += aligned; remain -= aligned;
+    }
+    return 0;
+}
+
+static int bf_nl_open(struct bf_nl *nl) {
+    memset(nl, 0, sizeof(*nl));
+    nl->fd = socket(AF_NETLINK, SOCK_RAW, NETLINK_GENERIC);
+    if (nl->fd < 0) return 0;
+    struct sockaddr_nl addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.nl_family = AF_NETLINK;
+    if (bind(nl->fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) { close(nl->fd); nl->fd = -1; return 0; }
+    socklen_t alen = sizeof(addr);
+    if (getsockname(nl->fd, (struct sockaddr *)&addr, &alen) != 0) { close(nl->fd); nl->fd = -1; return 0; }
+    nl->port_id = addr.nl_pid;
+    nl->seq = 1;
+    unsigned char req[128]; size_t len = 0;
+    bf_put_nlmsg(req, &len, GENL_ID_CTRL, NLM_F_REQUEST | NLM_F_ACK, nl->seq, nl->port_id);
+    bf_put_genl(req, &len, CTRL_CMD_GETFAMILY, 1);
+    bf_put_attr(req, &len, CTRL_ATTR_FAMILY_NAME, "nl80211", 8);
+    bf_patch_len(req, len);
+    if (!bf_nl_send(nl->fd, req, len)) { close(nl->fd); nl->fd = -1; return 0; }
+    unsigned char resp[8192];
+    for (int tries = 0; tries < 4; tries++) {
+        int n = bf_nl_recv(nl->fd, resp, sizeof(resp));
+        if (n <= 0) break;
+        size_t off = 0;
+        while (off + 16 <= (size_t)n) {
+            unsigned int mlen = bf_read_u32(resp + off);
+            if (mlen < 16 || off + mlen > (size_t)n) break;
+            unsigned short mtype = bf_read_u16(resp + off + 4);
+            unsigned int mseq = bf_read_u32(resp + off + 8);
+            const unsigned char *payload = resp + off + 16;
+            size_t plen = mlen - 16;
+            if (mseq == nl->seq && mtype == GENL_ID_CTRL && plen >= 4 && payload[0] == CTRL_CMD_NEWFAMILY) {
+                const unsigned char *ap = payload + 4; size_t ar = plen - 4;
+                while (ar >= 4) {
+                    unsigned short al = bf_read_u16(ap);
+                    unsigned short at = bf_read_u16(ap + 2) & 0x3fff;
+                    if (al < 4 || al > ar) break;
+                    if (at == 1 && al - 4 >= 2) { nl->family_id = bf_read_u16(ap + 4); return 1; }
+                    size_t aa = (al + 3) & ~3u;
+                    if (aa > ar) break;
+                    ap += aa; ar -= aa;
+                }
+            }
+            off += (mlen + 3) & ~3u;
+        }
+    }
+    close(nl->fd); nl->fd = -1;
+    return 0;
+}
+
+struct bf_wifi_item {
+    char ifname[64];
+    char inf_status[16];
+    char status[16];
+    char ssid[256];
+    char bssid[32];
+    char protocol[64];
+    char security[64];
+    int has_quality;
+    double quality;
+    int has_rx, has_tx;
+    double rx_rate, tx_rate;
+    unsigned short channel;
+    unsigned short width;
+    unsigned short frequency;
+    int temp_status;
+    int temp_connected;
+};
+
+static double bf_wifi_rssi_quality(int rssi) {
+    if (rssi >= -50) return 100.0;
+    if (rssi <= -100) return 0.0;
+    return (double)((rssi + 100) * 2);
+}
+static unsigned short bf_wifi_freq_channel(unsigned short f) {
+    if (f == 2484) return 14;
+    if (f >= 2412 && f <= 2472 && (f - 2407) % 5 == 0) return (unsigned short)((f - 2407) / 5);
+    if (f >= 4910 && f <= 4980 && (f - 4000) % 5 == 0) return (unsigned short)((f - 4000) / 5);
+    if (f >= 5000 && f <= 5895 && (f - 5000) % 5 == 0) return (unsigned short)((f - 5000) / 5);
+    if (f == 5935) return 2;
+    if (f >= 5955 && f <= 7115 && (f - 5950) % 5 == 0) return (unsigned short)((f - 5950) / 5);
+    return 0;
+}
+static unsigned short bf_wifi_width_mhz(unsigned int w) {
+    switch (w) {
+        case 0: case 1: return 20;
+        case 2: return 40;
+        case 3: case 4: return 80;
+        case 5: return 160;
+        case 6: return 5;
+        case 7: return 10;
+        case 8: return 1;
+        case 9: return 2;
+        case 10: return 4;
+        case 11: return 8;
+        case 12: return 16;
+        case 13: return 320;
+        default: return 0;
+    }
+}
+
+struct bf_sec { int privacy, wep, wpa, wpa2, wpa3, owe, eap; };
+
+static void bf_wifi_parse_rsn(const unsigned char *ie, size_t len, struct bf_sec *sec) {
+    if (len < 8) return;
+    sec->wpa2 = 1;
+    size_t pos = 6;
+    if (pos + 2 > len) return;
+    size_t pairwise = bf_read_u16(ie + pos); pos += 2;
+    if (pos + pairwise * 4 > len) return;
+    pos += pairwise * 4;
+    if (pos + 2 > len) return;
+    size_t akm = bf_read_u16(ie + pos); pos += 2;
+    for (size_t i = 0; i < akm && pos + 4 <= len; i++, pos += 4) {
+        if (ie[pos] == 0x00 && ie[pos+1] == 0x0f && ie[pos+2] == 0xac) {
+            unsigned char t = ie[pos+3];
+            if (t == 1 || t == 5 || t == 11 || t == 12) sec->eap = 1;
+            else if (t == 8) sec->wpa3 = 1;
+            else if (t == 18) sec->owe = 1;
+        }
+    }
+    if (sec->owe) sec->wpa2 = 0;
+}
+static void bf_wifi_parse_wpa(const unsigned char *ie, size_t len, struct bf_sec *sec) {
+    if (len < 8) return;
+    if (!(ie[0] == 0x00 && ie[1] == 0x50 && ie[2] == 0xf2 && ie[3] == 0x01)) return;
+    sec->wpa = 1;
+    size_t pos = 6;
+    if (pos + 4 > len) return;
+    pos += 4;
+    if (pos + 2 > len) return;
+    size_t pairwise = bf_read_u16(ie + pos); pos += 2 + pairwise * 4;
+    if (pos + 2 > len) return;
+    size_t akm = bf_read_u16(ie + pos); pos += 2;
+    for (size_t i = 0; i < akm && pos + 4 <= len; i++, pos += 4) {
+        if (ie[pos] == 0x00 && ie[pos+1] == 0x50 && ie[pos+2] == 0xf2 && ie[pos+3] == 1) sec->eap = 1;
+    }
+}
+static void bf_wifi_parse_ies(const unsigned char *ies, size_t len, struct bf_wifi_item *item, struct bf_sec *sec) {
+    size_t pos = 0;
+    while (pos + 2 <= len) {
+        unsigned char id = ies[pos], ilen = ies[pos+1];
+        pos += 2;
+        if (pos + ilen > len) break;
+        if (id == 0) {
+            size_t n = ilen < sizeof(item->ssid) - 1 ? ilen : sizeof(item->ssid) - 1;
+            memcpy(item->ssid, ies + pos, n); item->ssid[n] = 0;
+        } else if (id == 48) bf_wifi_parse_rsn(ies + pos, ilen, sec);
+        else if (id == 221) bf_wifi_parse_wpa(ies + pos, ilen, sec);
+        pos += ilen;
+    }
+}
+static void bf_wifi_apply_sec(struct bf_wifi_item *item, struct bf_sec *sec) {
+    char buf[96] = "";
+    if (sec->wep) strcat(buf, "WEP/");
+    if (sec->wpa) strcat(buf, "WPA/");
+    if (sec->wpa2) strcat(buf, "WPA2/");
+    if (sec->wpa3) strcat(buf, "WPA3/");
+    if (sec->owe) strcat(buf, "OWE/");
+    if (sec->eap) strcat(buf, "802.1X/");
+    size_t l = strlen(buf);
+    if (l > 0) { buf[l-1] = 0; snprintf(item->security, sizeof(item->security), "%s", buf); }
+    else snprintf(item->security, sizeof(item->security), "%s", sec->privacy ? "WEP" : "Insecure");
+}
+
+struct bf_bss_ctx { struct bf_wifi_item *item; struct bf_sec sec; int status; };
+static int bf_bss_status_cb(unsigned short type, const unsigned char *data, size_t len, void *ctx) {
+    struct bf_bss_ctx *b = (struct bf_bss_ctx *)ctx;
+    if (type == 9 && len >= 4) { b->status = (int)bf_read_u32(data); return 1; }
+    return 0;
+}
+static int bf_bss_attr_cb(unsigned short type, const unsigned char *data, size_t len, void *vctx) {
+    struct bf_bss_ctx *ctx = (struct bf_bss_ctx *)vctx;
+    struct bf_wifi_item *item = ctx->item;
+    switch (type) {
+        case 1: if (len >= 6) snprintf(item->bssid, sizeof(item->bssid), "%02X:%02X:%02X:%02X:%02X:%02X", data[0], data[1], data[2], data[3], data[4], data[5]); break;
+        case 2: if (len >= 4) { item->frequency = (unsigned short)bf_read_u32(data); item->channel = bf_wifi_freq_channel(item->frequency); } break;
+        case 7: if (len >= 4) { int mbm = bf_read_i32(data); item->quality = bf_wifi_rssi_quality(mbm / 100); item->has_quality = 1; } break;
+        case 5: if (len >= 2) ctx->sec.privacy = (bf_read_u16(data) & (1u << 4)) != 0; break;
+        case 6: case 11: bf_wifi_parse_ies(data, len, item, &ctx->sec); break;
+        default: break;
+    }
+    return 0;
+}
+static int bf_scan_top_cb(unsigned short type, const unsigned char *data, size_t len, void *vctx) {
+    if (type != 47) return 0; /* BSS */
+    struct bf_bss_ctx bctx;
+    memset(&bctx, 0, sizeof(bctx));
+    bctx.item = (struct bf_wifi_item *)vctx;
+    bf_each_attr(data, len, bf_bss_status_cb, &bctx);
+    if (bctx.status != 1) return 0; /* associated */
+    bf_each_attr(data, len, bf_bss_attr_cb, &bctx);
+    bf_wifi_apply_sec(bctx.item, &bctx.sec);
+    bctx.item->temp_connected = 1;
+    return 1;
+}
+
+struct bf_rate_ctx { struct bf_wifi_item *item; int is_tx; };
+static int bf_rate_info_cb(unsigned short type, const unsigned char *data, size_t len, void *vctx) {
+    struct bf_rate_ctx *rctx = (struct bf_rate_ctx *)vctx;
+    struct bf_wifi_item *item = rctx->item;
+    switch (type) {
+        case 3: if (!item->width) item->width = 40; break;
+        case 8: case 9: if (!item->width) item->width = 80; break;
+        case 10: if (!item->width) item->width = 160; break;
+        case 18: if (!item->width) item->width = 320; break;
+        case 11: if (!item->width) item->width = 10; break;
+        case 12: if (!item->width) item->width = 5; break;
+        case 25: if (!item->width) item->width = 1; break;
+        case 26: if (!item->width) item->width = 2; break;
+        case 27: if (!item->width) item->width = 4; break;
+        case 28: if (!item->width) item->width = 8; break;
+        case 29: if (!item->width) item->width = 16; break;
+        case 30: snprintf(item->protocol, sizeof(item->protocol), "802.11bn (Wi-Fi 8)"); break;
+        case 23: snprintf(item->protocol, sizeof(item->protocol), "802.11ah (Wi-Fi HaLow)"); break;
+        case 19: snprintf(item->protocol, sizeof(item->protocol), "802.11be (Wi-Fi 7)"); break;
+        case 13: snprintf(item->protocol, sizeof(item->protocol), "802.11ax (Wi-Fi 6)"); break;
+        case 6: snprintf(item->protocol, sizeof(item->protocol), "802.11ac (Wi-Fi 5)"); break;
+        case 2: snprintf(item->protocol, sizeof(item->protocol), "802.11n (Wi-Fi 4)"); break;
+        case 5: if (len >= 4) { double r = bf_read_u32(data) / 10.0; if (rctx->is_tx) { item->tx_rate = r; item->has_tx = 1; } else { item->rx_rate = r; item->has_rx = 1; } } break;
+        case 1: if (len >= 2 && !(rctx->is_tx ? item->has_tx : item->has_rx)) { double r = bf_read_u16(data) / 10.0; if (rctx->is_tx) { item->tx_rate = r; item->has_tx = 1; } else { item->rx_rate = r; item->has_rx = 1; } } break;
+        default: break;
+    }
+    return 0;
+}
+static int bf_sta_top_cb(unsigned short type, const unsigned char *data, size_t len, void *vctx) {
+    if (type != 21) return 0; /* STA_INFO */
+    struct bf_wifi_item *item = (struct bf_wifi_item *)vctx;
+    const unsigned char *p = data; size_t remain = len;
+    while (remain >= 4) {
+        unsigned short al = bf_read_u16(p);
+        unsigned short at = bf_read_u16(p + 2) & 0x3fff;
+        if (al < 4 || al > remain) break;
+        const unsigned char *payload = p + 4; size_t plen = al - 4;
+        if (at == 7 && plen >= 1 && !item->has_quality) {
+            item->quality = bf_wifi_rssi_quality((int)(signed char)payload[0]); item->has_quality = 1;
+        } else if (at == 8 || at == 14) {
+            struct bf_rate_ctx rctx; rctx.item = item; rctx.is_tx = (at == 8);
+            if ((at == 8 && !item->has_tx) || (at == 14 && !item->has_rx) || item->width == 0)
+                bf_each_attr(payload, plen, bf_rate_info_cb, &rctx);
+        }
+        size_t aa = (al + 3) & ~3u;
+        if (aa > remain) break;
+        p += aa; remain -= aa;
+    }
+    return 0;
+}
+static int bf_iface_top_cb(unsigned short type, const unsigned char *data, size_t len, void *vctx) {
+    struct bf_wifi_item *item = (struct bf_wifi_item *)vctx;
+    if (type == 159 && len >= 4) { item->width = bf_wifi_width_mhz(bf_read_u32(data)); return 1; }
+    return 0;
+}
+
+static int bf_nl_exchange(struct bf_nl *nl, unsigned short flags, unsigned char cmd,
+        unsigned short attr_type, const void *attr_data, size_t attr_len,
+        bf_attr_cb top_cb, void *ctx) {
+    nl->seq++;
+    unsigned char req[256]; size_t len = 0;
+    bf_put_nlmsg(req, &len, nl->family_id, flags, nl->seq, nl->port_id);
+    bf_put_genl(req, &len, cmd, 0);
+    bf_put_attr(req, &len, attr_type, attr_data, attr_len);
+    bf_patch_len(req, len);
+    if (!bf_nl_send(nl->fd, req, len)) return 0;
+    unsigned char *resp = (unsigned char *)malloc(65536);
+    if (!resp) return 0;
+    int stopped = 0;
+    for (int rounds = 0; rounds < 128 && !stopped; rounds++) {
+        int n = bf_nl_recv(nl->fd, resp, 65536);
+        if (n <= 0) break;
+        size_t off = 0;
+        int done = 0;
+        while (off + 16 <= (size_t)n) {
+            unsigned int mlen = bf_read_u32(resp + off);
+            if (mlen < 16 || off + mlen > (size_t)n) break;
+            unsigned short mtype = bf_read_u16(resp + off + 4);
+            unsigned int mseq = bf_read_u32(resp + off + 8);
+            if (mseq == nl->seq) {
+                if (mtype == 2) { done = 1; break; }
+                if (mtype == 3) { done = 1; break; }
+                if (mtype == nl->family_id) {
+                    const unsigned char *payload = resp + off + 16;
+                    size_t plen = mlen - 16;
+                    if (plen >= 4 && top_cb) {
+                        if (bf_each_attr(payload + 4, plen - 4, top_cb, ctx)) { stopped = 1; break; }
+                    }
+                }
+            }
+            off += (mlen + 3) & ~3u;
+        }
+        if (done) break;
+    }
+    free(resp);
+    return stopped;
+}
+
+struct bf_iface_entry { int index; char name[64]; };
+static int bf_iface_cmp(const void *a, const void *b) {
+    const struct bf_iface_entry *x = (const struct bf_iface_entry *)a;
+    const struct bf_iface_entry *y = (const struct bf_iface_entry *)b;
+    return x->index - y->index;
+}
+
+int bf_wifi_info(char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    struct bf_nl nl;
+    if (!bf_nl_open(&nl)) return 0;
+    DIR *dir = opendir("/sys/class/net");
+    if (!dir) { close(nl.fd); return 0; }
+    struct bf_iface_entry ifaces[64];
+    int nif = 0;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL && nif < 64) {
+        if (ent->d_name[0] == '.') continue;
+        char path[256];
+        snprintf(path, sizeof(path), "/sys/class/net/%s/phy80211", ent->d_name);
+        struct stat st;
+        if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        snprintf(path, sizeof(path), "/sys/class/net/%s/ifindex", ent->d_name);
+        FILE *f = fopen(path, "r");
+        int idx = 0;
+        if (f) { if (fscanf(f, "%d", &idx) != 1) idx = 0; fclose(f); }
+        ifaces[nif].index = idx;
+        snprintf(ifaces[nif].name, sizeof(ifaces[nif].name), "%s", ent->d_name);
+        nif++;
+    }
+    closedir(dir);
+    qsort(ifaces, (size_t)nif, sizeof(ifaces[0]), bf_iface_cmp);
+    size_t used = 0;
+    for (int i = 0; i < nif; i++) {
+        struct bf_wifi_item item;
+        memset(&item, 0, sizeof(item));
+        snprintf(item.ifname, sizeof(item.ifname), "%s", ifaces[i].name);
+        char path[256];
+        char state[64] = "";
+        snprintf(path, sizeof(path), "/sys/class/net/%s/operstate", item.ifname);
+        FILE *f = fopen(path, "r");
+        if (f) { if (fgets(state, sizeof(state), f)) { size_t l = strlen(state); while (l && (state[l-1] == '\n' || state[l-1] == '\r')) state[--l] = 0; } fclose(f); }
+        if (state[0] == 'u') {
+            snprintf(item.inf_status, sizeof(item.inf_status), "up");
+            unsigned int ifindex = (unsigned int)ifaces[i].index;
+            if (bf_nl_exchange(&nl, NLM_F_REQUEST | NLM_F_DUMP | NLM_F_ACK, 32, 3, &ifindex, 4, bf_scan_top_cb, &item)) {
+                snprintf(item.status, sizeof(item.status), "connected");
+                bf_nl_exchange(&nl, NLM_F_REQUEST | NLM_F_ACK, 5, 3, &ifindex, 4, bf_iface_top_cb, &item);
+                bf_nl_exchange(&nl, NLM_F_REQUEST | NLM_F_DUMP | NLM_F_ACK, 17, 3, &ifindex, 4, bf_sta_top_cb, &item);
+            } else {
+                snprintf(item.status, sizeof(item.status), "disconnected");
+            }
+        } else if (state[0]) {
+            snprintf(item.status, sizeof(item.status), "disconnected");
+            snprintf(path, sizeof(path), "/sys/class/net/%s/flags", item.ifname);
+            f = fopen(path, "r");
+            unsigned int flags = 0;
+            if (f) { if (fscanf(f, "%x", &flags) != 1) flags = 0; fclose(f); }
+            snprintf(item.inf_status, sizeof(item.inf_status), "%s", (flags & 1) ? "up" : "down");
+        } else {
+            snprintf(item.inf_status, sizeof(item.inf_status), "unknown");
+            snprintf(item.status, sizeof(item.status), "disconnected");
+        }
+        char qbuf[32] = "-", rxbuf[32] = "-", txbuf[32] = "-";
+        if (item.has_quality) snprintf(qbuf, sizeof(qbuf), "%.1f", item.quality);
+        if (item.has_rx) snprintf(rxbuf, sizeof(rxbuf), "%.1f", item.rx_rate);
+        if (item.has_tx) snprintf(txbuf, sizeof(txbuf), "%.1f", item.tx_rate);
+        int n = snprintf(out + used, cap - used, "W\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%u\t%u\t%u\n",
+            item.ifname, item.inf_status, item.status, item.ssid, item.bssid, item.protocol,
+            item.security, qbuf, rxbuf, txbuf, item.channel, item.width, item.frequency);
+        if (n > 0 && used + (size_t)n < cap) used += (size_t)n; else break;
+    }
+    close(nl.fd);
+    return 1;
+}
+
+/* ---- brightness: backlight sysfs + DDC/CI ---- */
+#include <sys/ioctl.h>
+#include <linux/i2c-dev.h>
+#include <linux/i2c.h>
+#include <limits.h>
+
+static void bf_edid_name(const unsigned char *edid, char *out, size_t cap) {
+    out[0] = 0;
+    for (int i = 0x36; i < 0x7e; i += 0x12) {
+        if (edid[i] == 0 && edid[i+3] == 0xFC) {
+            const unsigned char *raw = edid + i + 5;
+            int end = 0;
+            while (end < 13 && raw[end] != 0x0a && raw[end] != 0) end++;
+            if (end > 0) { size_t n = (size_t)end < cap - 1 ? (size_t)end : cap - 1; memcpy(out, raw, n); out[n] = 0; return; }
+        }
+    }
+    char vendor[4];
+    vendor[0] = (char)(((edid[8] >> 2) & 0x1f) + 'A' - 1);
+    vendor[1] = (char)((((edid[8] & 3) << 3) | ((edid[9] & 0xe0) >> 5)) + 'A' - 1);
+    vendor[2] = (char)((edid[9] & 0x1f) + 'A' - 1);
+    vendor[3] = 0;
+    unsigned int model = edid[10] | ((unsigned int)edid[11] << 8);
+    snprintf(out, cap, "%s%04X", vendor, model);
+}
+
+static int bf_i2c_read_edid(int fd, unsigned char *edid) {
+    unsigned char offset = 0;
+    unsigned char buf[128];
+    struct i2c_msg msgs[2];
+    memset(msgs, 0, sizeof(msgs));
+    msgs[0].addr = 0x50; msgs[0].len = 1; msgs[0].buf = &offset;
+    msgs[1].addr = 0x50; msgs[1].flags = I2C_M_RD; msgs[1].len = 128; msgs[1].buf = buf;
+    struct i2c_rdwr_ioctl_data transfer;
+    transfer.msgs = msgs; transfer.nmsgs = 2;
+    if (ioctl(fd, I2C_RDWR, &transfer) != 2) return 0;
+    memcpy(edid, buf, 128);
+    return 1;
+}
+
+static int bf_i2c_read_vcp(int fd, unsigned int *cur, unsigned int *max) {
+    unsigned char req[5] = {0x51, 0x82, 0x01, 0x10, 0};
+    unsigned char addr = 0x6e;
+    for (int i = 0; i < 4; i++) addr ^= req[i];
+    req[4] = addr;
+    struct i2c_msg msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.addr = 0x37; msg.len = 5; msg.buf = req;
+    struct i2c_rdwr_ioctl_data transfer;
+    transfer.msgs = &msg; transfer.nmsgs = 1;
+    if (ioctl(fd, I2C_RDWR, &transfer) != 1) return 0;
+    usleep(10000);
+    unsigned char resp[12];
+    memset(resp, 0, sizeof(resp));
+    msg.flags = I2C_M_RD; msg.len = 12; msg.buf = resp;
+    transfer.msgs = &msg; transfer.nmsgs = 1;
+    if (ioctl(fd, I2C_RDWR, &transfer) != 1) return 0;
+    if (!(resp[0] == 0x6e && resp[1] == 0x88 && resp[2] == 0x02 && resp[3] == 0x00 &&
+          resp[4] == 0x10 && resp[5] == 0x00)) return 0;
+    unsigned char csum = 0x50;
+    for (int i = 0; i < 10; i++) csum ^= resp[i];
+    if (csum != resp[10]) return 0;
+    *max = ((unsigned int)resp[6] << 8) | resp[7];
+    *cur = ((unsigned int)resp[8] << 8) | resp[9];
+    return 1;
+}
+
+static int bf_brightness_ddcci_enabled = 1;
+void bf_set_ddcci_enabled(int v) { bf_brightness_ddcci_enabled = v ? 1 : 0; }
+int bf_brightness_info(char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    size_t used = 0;
+    int count = 0;
+    DIR *dir = opendir("/sys/class/backlight");
+    if (dir) {
+        struct dirent *ent;
+        while ((ent = readdir(dir)) != NULL) {
+            if (ent->d_name[0] == '.') continue;
+            char path[512];
+            snprintf(path, sizeof(path), "/sys/class/backlight/%s/brightness", ent->d_name);
+            FILE *f = fopen(path, "r");
+            long current = -1;
+            if (f) { if (fscanf(f, "%ld", &current) != 1) current = -1; fclose(f); }
+            if (current < 0) continue;
+            snprintf(path, sizeof(path), "/sys/class/backlight/%s/max_brightness", ent->d_name);
+            f = fopen(path, "r");
+            long maxv = -1;
+            if (f) { if (fscanf(f, "%ld", &maxv) != 1) maxv = -1; fclose(f); }
+            if (maxv < 0) continue;
+            char name[128];
+            snprintf(name, sizeof(name), "%s", ent->d_name);
+            snprintf(path, sizeof(path), "/sys/class/backlight/%s/device/edid", ent->d_name);
+            f = fopen(path, "rb");
+            if (f) {
+                unsigned char edid[128];
+                if (fread(edid, 1, 128, f) == 128) bf_edid_name(edid, name, sizeof(name));
+                fclose(f);
+            }
+            int n = snprintf(out + used, cap - used, "B\t%s\t%ld\t%ld\t0\t1\n", name, current, maxv);
+            if (n > 0 && used + (size_t)n < cap) { used += (size_t)n; count++; }
+        }
+        closedir(dir);
+    }
+    if (count == 0 && bf_brightness_ddcci_enabled) {
+        for (int bus = 0; bus < 100 && count < 32; bus++) {
+            char path[64];
+            snprintf(path, sizeof(path), "/dev/i2c-%d", bus);
+            int fd = open(path, O_RDWR | O_CLOEXEC);
+            if (fd < 0) continue;
+            unsigned int cur = 0, maxv = 0;
+            if (bf_i2c_read_vcp(fd, &cur, &maxv) && maxv != 0 && cur <= maxv) {
+                char name[128];
+                unsigned char edid[128];
+                if (bf_i2c_read_edid(fd, edid)) bf_edid_name(edid, name, sizeof(name));
+                else snprintf(name, sizeof(name), "I2C-%d", bus);
+                if (!name[0]) snprintf(name, sizeof(name), "I2C-%d", bus);
+                int n = snprintf(out + used, cap - used, "B\t%s\t%u\t%u\t0\t0\n", name, cur, maxv);
+                if (n > 0 && used + (size_t)n < cap) { used += (size_t)n; count++; }
+            }
+            close(fd);
+        }
+    }
+    return count > 0 ? 1 : 0;
+}
+
+/* ---- command module runner: merged stdout+stderr ---- */
+#include <sys/wait.h>
+int bf_run_command(const char *shell, const char *param, const char *text, char *out, unsigned long cap) {
+    if (!out || cap == 0) return 127;
+    out[0] = 0;
+    if (!shell || !text) return 127;
+    int fds[2];
+    if (pipe(fds) != 0) return 127;
+    pid_t pid = fork();
+    if (pid < 0) { close(fds[0]); close(fds[1]); return 127; }
+    if (pid == 0) {
+        close(fds[0]);
+        dup2(fds[1], 1);
+        dup2(fds[1], 2);
+        close(fds[1]);
+        if (param && param[0]) {
+            char *argv[4];
+            argv[0] = (char *)shell; argv[1] = (char *)param; argv[2] = (char *)text; argv[3] = NULL;
+            execvp(shell, argv);
+        } else {
+            char *argv[3];
+            argv[0] = (char *)shell; argv[1] = (char *)text; argv[2] = NULL;
+            execvp(shell, argv);
+        }
+        _exit(127);
+    }
+    close(fds[1]);
+    size_t used = 0;
+    while (used + 1 < cap) {
+        ssize_t n = read(fds[0], out + used, cap - 1 - used);
+        if (n <= 0) break;
+        used += (size_t)n;
+    }
+    out[used] = 0;
+    /* drain any remaining output if cap was reached, to avoid child SIGPIPE/hang */
+    char drain[1024];
+    while (read(fds[0], drain, sizeof(drain)) > 0) {}
+    close(fds[0]);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return 127;
+}
+
+#include "help_data.inc"
+int bf_help_raw(char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    size_t len = strlen(BF_HELP_RAW);
+    if (len >= cap) len = cap - 1;
+    memcpy(out, BF_HELP_RAW, len);
+    out[len] = 0;
+    return 1;
+}
+int bf_option_help(const char *cmd, char *out, unsigned long cap) {
+    if (!cmd || !out || cap == 0) return 0;
+    for (size_t i = 0; BF_OPTION_HELP[i].name; i++) {
+        if (strcasecmp(BF_OPTION_HELP[i].name, cmd) == 0) {
+            size_t len = strlen(BF_OPTION_HELP[i].text);
+            if (len >= cap) len = cap - 1;
+            memcpy(out, BF_OPTION_HELP[i].text, len);
+            out[len] = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+#include "logo_color_data.inc"
+int bf_logo_color_lookup(const char *name, char *out, unsigned long cap) {
+    if (!name || !out || cap == 0) return 0;
+    size_t nlen = strlen(name);
+    char lower[256];
+    if (nlen >= sizeof(lower)) nlen = sizeof(lower) - 1;
+    for (size_t i = 0; i < nlen; i++) {
+        char c = name[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        lower[i] = c;
+    }
+    lower[nlen] = 0;
+    for (size_t i = 0; i < sizeof(BF_LOGO_COLORS)/sizeof(BF_LOGO_COLORS[0]); i++) {
+        if (strcmp(BF_LOGO_COLORS[i].name, lower) == 0) {
+            size_t len = strlen(BF_LOGO_COLORS[i].art);
+            if (len >= cap) len = cap - 1;
+            memcpy(out, BF_LOGO_COLORS[i].art, len);
+            out[len] = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+#include "misc_data.inc"
+int bf_misc_text(const char *name, char *out, unsigned long cap) {
+    if (!name || !out || cap == 0) return 0;
+    for (size_t i = 0; BF_MISC_TEXTS[i].name; i++) {
+        if (strcmp(BF_MISC_TEXTS[i].name, name) == 0) {
+            size_t len = strlen(BF_MISC_TEXTS[i].text);
+            if (len >= cap) len = cap - 1;
+            memcpy(out, BF_MISC_TEXTS[i].text, len);
+            out[len] = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+int bf_read_stdin(char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    size_t used = 0;
+    while (used + 1 < cap) {
+        ssize_t n = read(0, out + used, cap - 1 - used);
+        if (n <= 0) break;
+        used += (size_t)n;
+    }
+    out[used] = 0;
+    return 1;
+}
+
+#include "logo_template_data.inc"
+int bf_logo_template_lookup(const char *name, char *out, unsigned long cap) {
+    if (!name || !out || cap == 0) return 0;
+    size_t nlen = strlen(name);
+    char lower[256];
+    if (nlen >= sizeof(lower)) nlen = sizeof(lower) - 1;
+    for (size_t i = 0; i < nlen; i++) {
+        char c = name[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        lower[i] = c;
+    }
+    lower[nlen] = 0;
+    for (size_t i = 0; i < sizeof(BF_LOGO_PALETTES)/sizeof(BF_LOGO_PALETTES[0]); i++) {
+        if (strcmp(BF_LOGO_PALETTES[i].name, lower) == 0) {
+            size_t len = strlen(BF_LOGO_PALETTES[i].payload);
+            if (len >= cap) len = cap - 1;
+            memcpy(out, BF_LOGO_PALETTES[i].payload, len);
+            out[len] = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+#include "display_names_data.inc"
+int bf_display_name(const char *module, const char *lang, char *out, unsigned long cap) {
+    if (!module || !lang || !out || cap == 0) return 0;
+    int lang_idx = 0;
+    for (int i = 0; i < 21; i++) {
+        if (strcasecmp(BF_LANGUAGE_CODES[i], lang) == 0) { lang_idx = i; break; }
+    }
+    for (size_t i = 0; BF_DISPLAY_NAMES[i].module; i++) {
+        if (strcasecmp(BF_DISPLAY_NAMES[i].module, module) == 0) {
+            const char *text = BF_DISPLAY_NAMES[i].names[lang_idx];
+            if (!text) return 0;
+            size_t len = strlen(text);
+            if (len >= cap) len = cap - 1;
+            memcpy(out, text, len);
+            out[len] = 0;
+            return 1;
+        }
+    }
+    return 0;
+}

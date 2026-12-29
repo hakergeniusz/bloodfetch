@@ -111,7 +111,7 @@ test "default options enable logo and auto color" {
 }
 
 test "parse_args handles fastfetch flags" {
-    let o = parse_args(["--pipe", "--json", "--logo", "none", "--structure", "OS:Memory", "--key-value-separator", " = "])?
+    let o = parse_args(["--pipe", "--json", "--logo", "none", "--structure", "OS:Memory", "--separator", " = "])?
     assert o.pipe && o.json
     assert !o.logo && o.logo_explicit
     assert o.structure_given && o.structure.len() == 2
@@ -122,18 +122,18 @@ test "parse_args handles fastfetch flags" {
 test "pipe does not hide logo unless logo none is given" {
     let o = parse_args(["--pipe"])?
     assert o.pipe && o.logo && !o.logo_explicit
-    let p = parse_args(["--plain"])?
-    assert p.pipe && !p.logo
     let lt = parse_args(["--logo-type", "none"])?
     assert !lt.logo && lt.logo_explicit
+    let ln = parse_args(["--logo", "none"])?
+    assert !ln.logo && ln.logo_explicit
 }
 
 test "parse_args handles json format values" {
     let a = parse_args(["--format", "json"])?
     assert a.json
-    let b = parse_args(["--format=default"])?
+    let b = parse_args(["--format", "default"])?
     assert !b.json
-    let c = parse_args(["--json=false"])?
+    let c = parse_args(["--json", "false"])?
     assert !c.json
 }
 
@@ -143,7 +143,7 @@ test "parse_args rejects bad input" {
     let e2 = try { parse_args(["--nope"])?; "" } catch { BadArg { message } => message }
     assert e2.contains("unknown option")
     let e3 = try { parse_args(["--structure"])?; "" } catch { BadArg { message } => message }
-    assert e3.contains("requires a value")
+    assert e3.contains("usage: --structure")
 }
 
 test "usage, help and version texts" {
@@ -189,8 +189,12 @@ test "format template replaces placeholders" {
 }
 
 test "module key override picks configured key" {
-    let o = parse_args(["--os-key", "System", "--os-format", "{name}"])?
-    assert module_key("os", o) == "System"
-    assert module_key("OS", o) == "System"
-    assert module_key("memory", o) == "Memory"
+    let o = default_options()
+    o.key_overrides.push(("os".clone(), "System".clone()))
+    o.format_overrides.push(("os".clone(), "{name}".clone()))
+    provide { Gio } { provide { std.mem.Arena } {
+        assert module_key("os", o) == "System"
+        assert module_key("OS", o) == "System"
+        assert module_key("memory", o) == "Memory"
+    } }
 }

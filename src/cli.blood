@@ -7,6 +7,8 @@ pub const DEFAULT_STRUCTURE: str = "Title:Separator:OS:Host:Kernel:Uptime:Packag
 
 pub struct BadArg {
     pub message: str
+    pub code: u8
+    pub raw: bool = false
 }
 
 pub struct Options {
@@ -16,22 +18,89 @@ pub struct Options {
     pub logo: bool
     pub logo_explicit: bool
     pub logo_name: str
+    pub logo_small: bool
+    pub logo_type: str
+    pub logo_position: str
+    pub logo_padding_top: u64
+    pub logo_padding_bottom: u64
+    pub logo_padding_left: u64
+    pub logo_padding_right: u64
+    pub logo_width: Option<u64>
+    pub logo_height: Option<u64>
+    pub logo_print_remaining: bool
     pub json: bool
     pub pipe: bool
+    pub pipe_explicit: bool
     pub help: bool
+    pub help_command: str
     pub version: bool
     pub version_raw: bool
     pub print_structure: bool
     pub list_modules: bool
+    pub list_modules_filter: str
     pub list_features: bool
     pub list_logos: bool
+    pub list_presets: bool
+    pub list_presets_filter: str
+    pub list_config_paths: bool
+    pub list_data_paths: bool
+    pub print_logos: bool
+    pub help_raw: bool
     pub structure: Vec<str>
     pub structure_given: bool
+    pub structure_cli: bool
+    pub structure_disabled: Vec<str>
     pub key_value_separator: str
+    pub key_width: u64
+    pub key_padding_left: u64
+    pub key_type: str
+    pub key_language: str
+    pub key_language_explicit: bool
     pub show_errors: bool
     pub config_path: Option<str>
     pub key_overrides: Vec<(str, str)>
     pub format_overrides: Vec<(str, str)>
+    pub module_configs: Vec<ConfigModule>
+    pub color_keys: Option<str>
+    pub color_title: Option<str>
+    pub color_output: Option<str>
+    pub color_separator: Option<str>
+    pub bright_color: bool
+    pub hide_cursor: bool
+    pub disable_linewrap: bool
+    pub show_stat: bool
+    pub stat_ms: i64
+    pub logo_colors: Vec<(u64, str)>
+    pub processing_timeout: i64
+    pub size_ndigits: Option<u64>
+    pub size_binary_prefix: str
+    pub size_max_prefix: Option<u64>
+    pub size_space_before_unit: str
+    pub percent_type: Option<u64>
+    pub percent_ndigits: Option<u64>
+    pub percent_width: Option<u64>
+    pub percent_space_before_unit: str
+    pub percent_color_green: Option<str>
+    pub percent_color_yellow: Option<str>
+    pub percent_color_red: Option<str>
+    pub bar_char_elapsed: str
+    pub bar_char_total: str
+    pub bar_border_left: str
+    pub bar_border_right: str
+    pub bar_border_left_elapsed: str
+    pub bar_border_right_elapsed: str
+    pub bar_color_elapsed: Option<str>
+    pub bar_color_total: Option<str>
+    pub bar_color_border: Option<str>
+    pub bar_width: u64
+    pub freq_ndigits: i64
+    pub freq_space_before_unit: str
+    pub duration_abbreviation: bool
+    pub duration_space_before_unit: str
+    pub fraction_ndigits: i64
+    pub temp_unit: str
+    pub list_logos_filter: str
+    pub gen_config: Option<str>
 }
 
 pub fn default_options() -> Options {
@@ -42,23 +111,94 @@ pub fn default_options() -> Options {
         logo: true,
         logo_explicit: false,
         logo_name: "",
+        logo_small: false,
+        logo_type: "auto".clone(),
+        logo_position: "left".clone(),
+        logo_padding_top: 0,
+        logo_padding_bottom: 0,
+        logo_padding_left: 0,
+        logo_padding_right: 4,
+        logo_width: .None,
+        logo_height: .None,
+        logo_print_remaining: true,
         json: false,
         pipe: false,
+        pipe_explicit: false,
         help: false,
+        help_command: "",
         version: false,
         version_raw: false,
         print_structure: false,
         list_modules: false,
+        list_modules_filter: "".clone(),
         list_features: false,
         list_logos: false,
+        list_presets: false,
+        list_presets_filter: "".clone(),
+        list_config_paths: false,
+        list_data_paths: false,
+        print_logos: false,
+        help_raw: false,
         structure: [],
         structure_given: false,
+        structure_cli: false,
+        structure_disabled: [],
         key_value_separator: ": ",
+        key_width: 0,
+        key_padding_left: 0,
+        key_type: "string".clone(),
+        key_language: "en".clone(),
+        key_language_explicit: false,
         show_errors: false,
         config_path: .None,
         key_overrides: [],
         format_overrides: [],
+        module_configs: [],
+        color_keys: .None,
+        color_title: .None,
+        color_output: .None,
+        color_separator: .None,
+        bright_color: true,
+        hide_cursor: false,
+        disable_linewrap: false,
+        show_stat: false,
+        stat_ms: 0,
+        logo_colors: [],
+        processing_timeout: 5000,
+        size_ndigits: .None,
+        size_binary_prefix: "iec".clone(),
+        size_max_prefix: .None,
+        size_space_before_unit: "default".clone(),
+        percent_type: .None,
+        percent_ndigits: .None,
+        percent_width: .None,
+        percent_space_before_unit: "default".clone(),
+        percent_color_green: .None,
+        percent_color_yellow: .None,
+        percent_color_red: .None,
+        bar_char_elapsed: "■".clone(),
+        bar_char_total: "-".clone(),
+        bar_border_left: "[ ".clone(),
+        bar_border_right: " ]".clone(),
+        bar_border_left_elapsed: "".clone(),
+        bar_border_right_elapsed: "".clone(),
+        bar_color_elapsed: .Some("auto".clone()),
+        bar_color_total: .Some("97".clone()),
+        bar_color_border: .Some("97".clone()),
+        bar_width: 10,
+        freq_ndigits: 2,
+        freq_space_before_unit: "default".clone(),
+        duration_abbreviation: false,
+        duration_space_before_unit: "default".clone(),
+        fraction_ndigits: -1,
+        temp_unit: "default".clone(),
+        list_logos_filter: "".clone(),
+        gen_config: .None,
     }
+}
+
+priv fn bad(message: str, code: u64) -> BadArg {
+    BadArg { message: message.clone(), code: (code % 256).to_u8() }
 }
 
 pub fn split_structure(value: str) -> Vec<str> {
@@ -70,11 +210,278 @@ pub fn split_structure(value: str) -> Vec<str> {
     out
 }
 
-priv fn requires_value(args: [str], i: u64, key: str) -> str fails { BadArg } {
-    if i + 1 >= args.len() {
-        fail BadArg { message: "option $key requires a value" }
+fn is_negative_number(value: str) -> bool {
+    if value.len() < 2 || value.byte(0) != '-' { return false }
+    let c1 = value.byte(1)
+    if c1 >= '0' && c1 <= '9' { return true }
+    if c1 == '.' && value.len() >= 3 {
+        let c2 = value.byte(2)
+        return c2 >= '0' && c2 <= '9'
     };
-    args[i + 1].clone()
+    false
+}
+
+pub fn next_value(args: [str], i: u64) -> Option<str> {
+    if i + 1 >= args.len() { return .None }
+    let next = args[i + 1]
+    if next.len() > 1 && next.byte(0) == '-' && !is_negative_number(next) { return .None }
+    .Some(next.clone())
+}
+
+fn bool_value(v: Option<str>) -> bool {
+    match v {
+        .None => true,
+        .Some(s) => {
+            if s.len() == 0 { return true }
+            let l = std.text.ascii_lower_str(s)
+            l == "true" || l == "yes" || l == "on" || l == "1"
+        },
+    }
+}
+
+fn require_str(args: [str], i: u64, key: str) -> str fails { BadArg } {
+    let v = next_value(args, i)
+    if v is .None {
+        fail bad("usage: ${key} <str>", 477)
+    };
+    v ?? ""
+}
+
+fn require_logo(args: [str], i: u64, key: str) -> str fails { BadArg } {
+    let v = next_value(args, i)
+    if v is .None {
+        fail bad("usage: --logo <none|small|logo-source>", 477)
+    };
+    v ?? ""
+}
+
+fn require_enum(args: [str], i: u64, key: str, pairs: str) -> str fails { BadArg } {
+    let v = next_value(args, i)
+    if v is .None {
+        fail bad("usage: ${key} <value>", 476)
+    };
+    let value = v ?? ""
+    let l = std.text.ascii_lower_str(value)
+    for part in pairs.split("|") {
+        if l == std.text.ascii_lower_str(part) { return value }
+    };
+    fail bad("unknown ${key} value: ${value}", 478)
+}
+
+fn require_uint(args: [str], i: u64, key: str, max: u64) -> u64 fails { BadArg } {
+    let v = next_value(args, i)
+    if v is .None {
+        fail bad("usage: ${key} <num>", 480)
+    };
+    let value = (v ?? "").clone()
+    let t = value.trim().clone()
+    if t.len() == 0 {
+        fail bad("usage: ${key} <num>", 479)
+    };
+    let all_digits = true
+    for j in 0..t.len() {
+        let c = t.byte(j)
+        if c < '0' || c > '9' { all_digits = false; break }
+    };
+    if !all_digits {
+        fail bad("usage: ${key} <num>", 479)
+    };
+    let parsed = try { std.num.parse_u64(t)? } catch { std.Malformed { .. } => u64.MAX, std.Overflow { .. } => u64.MAX }
+    if parsed == u64.MAX {
+        fail bad("usage: ${key} <num>", 479)
+    };
+    if parsed > max {
+        fail bad("${key} must be between 0 and ${max}", 479)
+    };
+    parsed
+}
+
+fn require_int(args: [str], i: u64, key: str) -> i64 fails { BadArg } {
+    let v = next_value(args, i)
+    if v is .None {
+        fail bad("usage: ${key} <num>", 480)
+    };
+    let value = (v ?? "").clone()
+    let t = value.trim().clone()
+    if t.len() == 0 {
+        fail bad("usage: ${key} <num>", 479)
+    };
+    let start: u64 = if t.byte(0) == '+' || t.byte(0) == '-' { 1 } else { 0 }
+    if start >= t.len() {
+        fail bad("usage: ${key} <num>", 479)
+    };
+    for j in start..t.len() {
+        let c = t.byte(j)
+        if c < '0' || c > '9' { fail bad("usage: ${key} <num>", 479) }
+    };
+    let parsed = try { std.num.parse_i64(t)? } catch { std.Malformed { .. } => i64.MIN, std.Overflow { .. } => i64.MIN }
+    if parsed == i64.MIN && t != "-9223372036854775808" {
+        fail bad("usage: ${key} <num>", 479)
+    };
+    if parsed < -2147483648 || parsed > 2147483647 {
+        fail bad("usage: ${key} <num>", 479)
+    };
+    parsed
+}
+
+fn require_ndigits(args: [str], i: u64, key: str, min_value: i64, max_value: i64) -> i64 fails { BadArg } {
+    let v = next_value(args, i)
+    if v is .None {
+        fail bad("usage: ${key} <num>", 480)
+    };
+    let value = (v ?? "").clone()
+    let t = value.trim().clone()
+    let start: u64 = if t.len() > 0 && (t.byte(0) == '+' || t.byte(0) == '-') { 1 } else { 0 }
+    let ok_digits = t.len() > 0 && start < t.len()
+    if ok_digits {
+        for j in start..t.len() {
+            let c = t.byte(j)
+            if c < '0' || c > '9' { ok_digits = false; break }
+        }
+    };
+    if !ok_digits {
+        fail bad("usage: ${key} <num>", 479)
+    };
+    let parsed = try { std.num.parse_i64(t)? } catch { std.Malformed { .. } => i64.MIN, std.Overflow { .. } => i64.MIN }
+    if parsed < min_value || parsed > max_value {
+        fail bad("${key} must be between ${min_value} and ${max_value}", 479)
+    };
+    parsed
+}
+
+fn require_float_range(args: [str], i: u64, key: str, min_v: str, max_v: str, min_num: f64, max_num: f64) -> bool fails { BadArg } {
+    let v = next_value(args, i)
+    if v is .None {
+        fail bad("usage: ${key} <number>", 477)
+    };
+    let t = (v ?? "").trim().clone()
+    let parsed = try { std.num.parse_f64(t)? } catch { std.Malformed { .. } => fail bad("${key} must be a number between ${min_v} and ${max_v}", 477) }
+    if t.len() == 0 || parsed < min_num || parsed > max_num {
+        fail bad("${key} must be a number between ${min_v} and ${max_v}", 477)
+    };
+    true
+}
+
+fn parse_color_value(value: str, current_keys: Option<str>, current_title: Option<str>, current_output: Option<str>, current_sep: Option<str>, bright: bool) -> str fails { BadArg } {
+    if value.len() == 0 { return "" }
+    if value.len() > 1 && value.byte(0) == 0x1b && value.byte(1) == '[' {
+        let rest = value[2..value.len()].clone()
+        let end = rest.len()
+        while end > 0 && rest.byte(end - 1) == 'm' { end -= 1 };
+        return rest[0..end].clone()
+    };
+    let out = ""
+    let rest = value.clone()
+    while rest.len() > 0 {
+        let c = rest.byte(0)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            let low = std.text.ascii_lower_str(rest)
+            let matched = false
+            // named modifiers and colors, longest useful via ordered checks
+            let pairs: [(str, str); 27] = [
+                ("reset_", "0;"), ("bold_", "1;"), ("bright_", "1;"), ("dim_", "2;"),
+                ("italic_", "3;"), ("underline_", "4;"), ("blink_", "5;"),
+                ("inverse_", "7;"), ("hidden_", "8;"), ("strike_", "9;"),
+                ("black", "30"), ("red", "31"), ("green", "32"), ("yellow", "33"),
+                ("blue", "34"), ("magenta", "35"), ("cyan", "36"), ("white", "37"),
+                ("default", "39"), ("light_black", "90"), ("light_red", "91"),
+                ("light_green", "92"), ("light_yellow", "93"), ("light_blue", "94"),
+                ("light_magenta", "95"), ("light_cyan", "96"), ("light_white", "97"),
+            ]
+            for pair in pairs {
+                if low.starts_with(pair.0) {
+                    out = "${out}${pair.1}"
+                    rest = rest[pair.0.len()..rest.len()].clone()
+                    matched = true
+                    break
+                }
+            };
+            if matched { continue };
+            if low.starts_with("keys") {
+                if bright { out = "${out}1;" }
+                if current_keys is .Some(v) { out = "${out}${v}" } else { out = "${out}39" }
+                rest = rest[4..rest.len()].clone()
+                continue
+            };
+            if low.starts_with("title") {
+                if bright { out = "${out}1;" }
+                if current_title is .Some(v) { out = "${out}${v}" } else { out = "${out}39" }
+                rest = rest[5..rest.len()].clone()
+                continue
+            };
+            if low.starts_with("output") {
+                if current_output is .Some(v) { out = "${out}${v}" } else { out = "${out}39" }
+                rest = rest[6..rest.len()].clone()
+                continue
+            };
+            if low.starts_with("separator") {
+                if current_sep is .Some(v) { out = "${out}${v}" } else { out = "${out}39" }
+                rest = rest[9..rest.len()].clone()
+                continue
+            };
+            fail bad("invalid color code found: ${rest}", 479)
+        };
+        if c == '@' {
+            let after = rest[1..rest.len()].clone()
+            let t = after.trim_start().clone()
+            let start: u64 = if t.len() > 0 && (t.byte(0) == '+' || t.byte(0) == '-') { 1 } else { 0 }
+            let count: u64 = 0
+            let j = start
+            while j < t.len() && t.byte(j) >= '0' && t.byte(j) <= '9' { j += 1; count += 1 }
+            if count == 0 { fail bad("invalid 256 color code found: ${after}", 479) }
+            let digits = t[start..j].clone()
+            let num = try { std.num.parse_u64(digits)? } catch { std.Malformed { .. } => u64.MAX, std.Overflow { .. } => u64.MAX }
+            if num > 255 { fail bad("invalid 256 color code found: ${after}", 479) }
+            out = "${out}38;5;${num}"
+            rest = after[j..after.len()].clone()
+            continue
+        };
+        if c == '#' {
+            let after = rest[1..rest.len()].clone()
+            let t = after.trim_start().clone()
+            let skip: u64 = if t.len() >= 2 && t.byte(0) == '0' && (t.byte(1) == 'x' || t.byte(1) == 'X') { 2 } else { 0 }
+            let j = skip
+            let start = skip
+            while j < t.len() {
+                let h = t.byte(j)
+                if (h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F') { j += 1 } else { break }
+            };
+            let n = j - start
+            if n == 0 { fail bad("invalid RGB color code found: ${after}", 479) }
+            if n > 6 { fail bad("RGB color code too long: ${after}", 479) }
+            if n != 3 && n != 6 { fail bad("invalid RGB color code length: ${after}", 479) }
+            let hex = t[start..j].clone()
+            if n == 3 {
+                let r = parse_hex_digit(hex.byte(0)) * 17
+                let g = parse_hex_digit(hex.byte(1)) * 17
+                let b = parse_hex_digit(hex.byte(2)) * 17
+                out = "${out}38;2;${r};${g};${b}"
+            } else {
+                let r = parse_hex_digit(hex.byte(0)) * 16 + parse_hex_digit(hex.byte(1))
+                let g = parse_hex_digit(hex.byte(2)) * 16 + parse_hex_digit(hex.byte(3))
+                let b = parse_hex_digit(hex.byte(4)) * 16 + parse_hex_digit(hex.byte(5))
+                out = "${out}38;2;${r};${g};${b}"
+            };
+            rest = after[j..after.len()].clone()
+            continue
+        };
+        let clen: u64 = if c < 0x80 { 1 } else if (c & 0xe0) == 0xc0 { 2 } else if (c & 0xf0) == 0xe0 { 3 } else { 4 }
+        if rest.len() >= clen {
+            out = "${out}${rest[0..clen]}"
+            rest = rest[clen..rest.len()].clone()
+        } else {
+            out = "${out}${rest}"
+            rest = ""
+        }
+    };
+    out
+}
+
+fn parse_hex_digit(c: u8) -> u64 {
+    if c >= '0' && c <= '9' { return (c - '0').to_u64() }
+    if c >= 'a' && c <= 'f' { return (c - 'a' + 10).to_u64() }
+    if c >= 'A' && c <= 'F' { return (c - 'A' + 10).to_u64() }
+    0
 }
 
 pub fn parse_args(args: [str]) -> Options fails { BadArg } {
@@ -87,179 +494,516 @@ pub fn parse_args(args: [str]) -> Options fails { BadArg } {
             break
         } else if a == "--help" || a == "-h" {
             opts.help = true
+            let v = next_value(args, i)
+            if v is .Some(s) {
+                opts.help_command = s.clone()
+                i += 1
+            }
         } else if a == "--version" || a == "-v" || a == "-V" {
             opts.version = true
         } else if a == "--version-raw" {
             opts.version_raw = true
+        } else if a == "--help-raw" {
+            opts.help_raw = true
         } else if a == "--print-structure" {
             opts.print_structure = true
         } else if a == "--list-modules" {
             opts.list_modules = true
+            let v = next_value(args, i)
+            if v is .Some(s) { opts.list_modules_filter = s.clone(); i += 1 }
         } else if a == "--list-features" {
             opts.list_features = true
+            if next_value(args, i) is .Some(_) { i += 1 }
         } else if a == "--list-logos" {
             opts.list_logos = true
-        } else if a == "--list-presets" || a == "--list-config-paths" || a == "--list-data-paths" || a == "--print-logos" {
-            // handled as no-op / small list in main
-            opts.list_logos = a == "--print-logos" || a == "--list-logos"
+            let v = next_value(args, i)
+            if v is .Some(s) {
+                opts.list_logos_filter = s.clone()
+                i += 1
+            }
+        } else if a == "--list-presets" {
+            opts.list_presets = true
+            let v = next_value(args, i)
+            if v is .Some(s) { opts.list_presets_filter = s.clone(); i += 1 }
+        } else if a == "--list-config-paths" {
+            opts.list_config_paths = true
+        } else if a == "--list-data-paths" {
+            opts.list_data_paths = true
+        } else if a == "--print-logos" {
+            opts.print_logos = true
+        } else if a == "--gen-config" {
+            let v = next_value(args, i)
+            if v is .Some(path) { opts.gen_config = .Some(path.clone()); i += 1 } else { opts.gen_config = .Some("".clone()) }
         } else if a == "--json" || a == "-j" {
-            opts.json = true
-            if i + 1 < args.len() {
-                let next = std.text.ascii_lower_str(args[i + 1])
-                if next == "true" { i += 1 } else if next == "false" { opts.json = false; i += 1 }
-            }
-        } else if a.starts_with("--json=") {
-            let v = raw[7..raw.len()].clone()
-            let lv = std.text.ascii_lower_str(v)
-            if lv == "true" { opts.json = true } else if lv == "false" { opts.json = false } else { fail BadArg { message: "invalid bool value: ${raw[7..raw.len()]}" } }
+            let v = next_value(args, i)
+            if v is .Some(_) { i += 1 }
+            if bool_value(v) { opts.json = true }
         } else if a == "--format" {
-            let value = requires_value(args, i, "--format")?
+            let value = require_enum(args, i, raw.clone(), "default|json")?
             i += 1
-            if std.text.ascii_lower_str(value) == "json" {
-                opts.json = true
-            } else if std.text.ascii_lower_str(value) == "default" {
-                opts.json = false
-            } else {
-                fail BadArg { message: "unknown --format value: $value" }
-            }
-        } else if a.starts_with("--format=") {
-            let value = raw[9..raw.len()].clone()
-            if std.text.ascii_lower_str(value) == "json" {
-                opts.json = true
-            } else if std.text.ascii_lower_str(value) == "default" {
-                opts.json = false
-            } else {
-                fail BadArg { message: "unknown --format value: $value" }
-            }
+            if std.text.ascii_lower_str(value) == "json" { opts.json = true } else { opts.json = false }
         } else if a == "--pipe" {
-            opts.pipe = true
-        } else if a == "--plain" {
-            opts.pipe = true
-            if !opts.logo_explicit { opts.logo = false }
-        } else if a == "--no-logo" {
-            opts.logo = false
-            opts.logo_explicit = true
-        } else if a == "--logo" {
-            let value = requires_value(args, i, "--logo")?
+            let v = next_value(args, i)
+            if v is .Some(_) { i += 1 }
+            opts.pipe = bool_value(v)
+            opts.pipe_explicit = true
+        } else if a == "--structure" || a == "-s" {
+            let value = require_str(args, i, raw.clone())?
+            i += 1
+            opts.structure = split_structure(value)
+            opts.structure_given = true
+            opts.structure_cli = true
+        } else if a == "--structure-disabled" {
+            let value = require_str(args, i, raw.clone())?
+            i += 1
+            opts.structure_disabled = split_structure(value)
+        } else if a == "--separator" {
+            let value = require_str(args, i, raw.clone())?
+            i += 1
+            opts.key_value_separator = value.clone()
+        } else if a == "--show-errors" {
+            let v = next_value(args, i)
+            if v is .Some(_) { i += 1 }
+            opts.show_errors = bool_value(v)
+        } else if a == "--disable-linewrap" {
+            let v = next_value(args, i)
+            if v is .Some(_) { i += 1 }
+            opts.disable_linewrap = bool_value(v)
+        } else if a == "--hide-cursor" {
+            let v = next_value(args, i)
+            if v is .Some(_) { i += 1 }
+            opts.hide_cursor = bool_value(v)
+        } else if a == "--no-buffer" {
+            let v = next_value(args, i)
+            if v is .Some(_) { i += 1 }
+        } else if a == "--key-width" {
+            opts.key_width = (require_uint(args, i, raw.clone(), 4294967295)? % 65536)
+            i += 1
+        } else if a == "--key-padding-left" {
+            opts.key_padding_left = (require_uint(args, i, raw.clone(), 4294967295)? % 65536)
+            i += 1
+        } else if a == "--key-type" {
+            let value = require_enum(args, i, raw.clone(), "none|string|icon|both|both-0|both-1|both-2|both-3|both-4")?
+            i += 1
+            opts.key_type = new_key_type(std.text.ascii_lower_str(value))
+        } else if a == "--key-language" {
+            opts.key_language_explicit = true
+            let v = next_value(args, i)
+            if v is .Some(s) {
+                i += 1
+                opts.key_language = resolve_language_code(s, false)?
+            } else {
+                opts.key_language = "__auto__".clone()
+            }
+        } else if a == "--bright-color" {
+            let v = next_value(args, i)
+            if v is .Some(_) { i += 1 }
+            opts.bright_color = bool_value(v)
+        } else if a == "--color" {
+            let value = require_str(args, i, raw.clone())?
+            i += 1
+            let parsed = parse_color_value(value.clone(), opts.color_keys, opts.color_title, opts.color_output, opts.color_separator, opts.bright_color)?
+            opts.color_keys = .Some(parsed.clone())
+            opts.color_title = .Some(parsed.clone())
+            opts.color_explicit = true
+        } else if a == "--color-keys" || a == "--color-title" || a == "--color-output" || a == "--color-separator" {
+            let value = require_str(args, i, raw.clone())?
+            i += 1
+            let parsed = parse_color_value(value.clone(), opts.color_keys, opts.color_title, opts.color_output, opts.color_separator, opts.bright_color)?
+            if a == "--color-keys" { opts.color_keys = .Some(parsed.clone()) }
+            else if a == "--color-title" { opts.color_title = .Some(parsed.clone()) }
+            else if a == "--color-output" { opts.color_output = .Some(parsed.clone()) }
+            else { opts.color_separator = .Some(parsed.clone()) }
+            opts.color_explicit = true
+        } else if a == "--logo" || a == "-l" {
+            let value = require_logo(args, i, raw.clone())?
             i += 1
             opts.logo_explicit = true
-            if std.text.ascii_lower_str(value) == "none" {
+            let lv = std.text.ascii_lower_str(value)
+            if lv == "none" {
                 opts.logo = false
-            } else {
+            } else if lv == "small" {
                 opts.logo = true
-                opts.logo_name = value.clone()
-            }
-        } else if a.starts_with("--logo=") {
-            let value = raw[7..raw.len()].clone()
-            opts.logo_explicit = true
-            if std.text.ascii_lower_str(value) == "none" {
-                opts.logo = false
+                opts.logo_small = true
             } else {
                 opts.logo = true
                 opts.logo_name = value.clone()
             }
         } else if a == "--logo-type" {
-            if i + 1 < args.len() {
-                let next = args[i + 1]
-                if next.len() == 0 || next.byte(0) != '-' {
-                    i += 1
-                    if std.text.ascii_lower_str(next) == "none" {
-                        opts.logo = false
-                        opts.logo_explicit = true
-                    } else if std.text.ascii_lower_str(next) == "auto" || std.text.ascii_lower_str(next) == "builtin" {
-                        opts.logo = true
-                        opts.logo_explicit = true
+            let value = require_enum(args, i, raw.clone(), "auto|builtin|small|file|file-raw|data|data-raw|command-raw|sixel|kitty|kitty-direct|kitty-stream|kitty-icat|iterm|chafa|raw|spin|none")?
+            i += 1
+            let lv = std.text.ascii_lower_str(value)
+            opts.logo_type = lv.clone()
+            if lv == "none" { opts.logo = false; opts.logo_explicit = true }
+            else if lv == "small" { opts.logo = true; opts.logo_small = true; opts.logo_explicit = true }
+        } else if a == "--logo-position" {
+            let value = require_enum(args, i, raw.clone(), "auto|left|top|right")?
+            i += 1
+            opts.logo_position = std.text.ascii_lower_str(value)
+        } else if a == "--logo-width" {
+            opts.logo_width = .Some(require_uint(args, i, raw.clone(), 4294967295)?)
+            i += 1
+        } else if a == "--logo-height" {
+            opts.logo_height = .Some(require_uint(args, i, raw.clone(), 4294967295)?)
+            i += 1
+        } else if a == "--logo-padding" {
+            let p = require_uint(args, i, raw.clone(), 4294967295)?
+            i += 1
+            opts.logo_padding_left = p
+            opts.logo_padding_right = p
+        } else if a == "--logo-padding-top" {
+            opts.logo_padding_top = require_uint(args, i, raw.clone(), 4294967295)?
+            i += 1
+        } else if a == "--logo-padding-bottom" {
+            opts.logo_padding_bottom = require_uint(args, i, raw.clone(), 4294967295)?
+            i += 1
+        } else if a == "--logo-padding-left" {
+            opts.logo_padding_left = require_uint(args, i, raw.clone(), 4294967295)?
+            i += 1
+        } else if a == "--logo-padding-right" {
+            opts.logo_padding_right = require_uint(args, i, raw.clone(), 4294967295)?
+            i += 1
+        } else if a == "--logo-print-remaining" {
+            let v = next_value(args, i)
+            if v is .Some(_) { i += 1 }
+            opts.logo_print_remaining = bool_value(v)
+        } else if a == "--logo-preserve-aspect-ratio" {
+            if next_value(args, i) is .Some(_) { i += 1 }
+        } else if a == "--logo-cache" {
+            if next_value(args, i) is .Some(_) { i += 1 }
+        } else if a == "--logo-animation-frame" {
+            if next_value(args, i) is .Some(_) { i += 1 }
+        } else if a == "--logo-spin-speed-per-frame" {
+            let _ = require_float_range(args, i, raw.clone(), "-360", "360", -360.0, 360.0)?
+            i += 1
+        } else if a == "--logo-spin-speed-per-round" {
+            let _ = require_float_range(args, i, raw.clone(), "-3600", "3600", -3600.0, 3600.0)?
+            i += 1
+        } else if a == "--logo-spin-tilt" {
+            let _ = require_float_range(args, i, raw.clone(), "-80", "80", -80.0, 80.0)?
+            i += 1
+        } else if a == "--logo-spin-angle" {
+            let _ = require_float_range(args, i, raw.clone(), "0", "360", 0.0, 360.0)?
+            i += 1
+        } else if a == "--logo-recache" {
+            fail BadArg { message: "--logo-recache has been replaced by --logo-cache regen", code: 221u8, raw: true }
+        } else if a == "--logo-separate" {
+            fail BadArg { message: "--logo-separate has been renamed to --logo-position", code: 221u8, raw: true }
+        } else if a.starts_with("--logo-color-") && a.len() == 14 {
+            let digit = a.byte(13)
+            if digit < '1' || digit > '9' {
+                fail bad("invalid --color-[1-9] index: ${raw[13..14]}", 472)
+            };
+            let value = require_str(args, i, raw.clone())?
+            i += 1
+            let parsed = parse_color_value(value.clone(), opts.color_keys, opts.color_title, opts.color_output, opts.color_separator, opts.bright_color)?
+            opts.logo_colors.push(((digit - '1').to_u64(), parsed))
+        } else if a == "--file" || a == "--file-raw" || a == "--data" || a == "--data-raw" || a == "--raw" || a == "--sixel" || a == "--kitty" || a == "--kitty-direct" || a == "--kitty-stream" || a == "--kitty-icat" || a == "--iterm" || a == "--chafa" {
+            let value = require_str(args, i, raw.clone())?
+            i += 1
+            opts.logo_name = value.clone()
+            opts.logo_type = a[2..a.len()].clone()
+            opts.logo = true
+            opts.logo_explicit = true
+        } else if a == "--chafa-fg-only" {
+            if next_value(args, i) is .Some(_) { i += 1 }
+        } else if a == "--chafa-symbols" {
+            if next_value(args, i) is .Some(_) { i += 1 }
+        } else if a == "--chafa-canvas-mode" || a == "--chafa-color-space" || a == "--chafa-dither-mode" {
+            let value = next_value(args, i)
+            if value is .None { fail bad("usage: ${raw} <value>", 476) }
+            i += 1
+        } else if a == "--duration-abbreviation" {
+            let v = next_value(args, i)
+            if v is .Some(_) { i += 1 }
+            opts.duration_abbreviation = bool_value(v)
+        } else if a == "--duration-space-before-unit" {
+            opts.duration_space_before_unit = require_enum(args, i, raw.clone(), "default|always|never")?
+            i += 1
+        } else if a == "--size-binary-prefix" {
+            opts.size_binary_prefix = std.text.ascii_lower_str(require_enum(args, i, raw.clone(), "iec|si|jedec")?)
+            i += 1
+        } else if a == "--size-ndigits" {
+            opts.size_ndigits = .Some(require_uint(args, i, raw.clone(), 9)?)
+            i += 1
+        } else if a == "--size-max-prefix" {
+            let v = require_enum(args, i, raw.clone(), "B|kB|MB|GB|TB|PB|EB|ZB|YB")?
+            i += 1
+            let order = ["B", "kB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"]
+            let lv = std.text.ascii_lower_str(v)
+            let idx: u64 = 0
+            for j in 0..order.len() {
+                if lv == std.text.ascii_lower_str(order[j]) { idx = j; break }
+            };
+            opts.size_max_prefix = .Some(idx)
+        } else if a == "--size-space-before-unit" {
+            opts.size_space_before_unit = std.text.ascii_lower_str(require_enum(args, i, raw.clone(), "default|always|never")?)
+            i += 1
+        } else if a == "--freq-ndigits" {
+            opts.freq_ndigits = require_ndigits(args, i, raw.clone(), -1, 9)?
+            i += 1
+        } else if a == "--freq-space-before-unit" {
+            opts.freq_space_before_unit = std.text.ascii_lower_str(require_enum(args, i, raw.clone(), "default|always|never")?)
+            i += 1
+        } else if a == "--fraction-ndigits" {
+            opts.fraction_ndigits = require_ndigits(args, i, raw.clone(), -1, 9)?
+            i += 1
+        } else if a == "--fraction-trailing-zeros" {
+            let _ = require_enum(args, i, raw.clone(), "default|always|never")?
+            i += 1
+        } else if a == "--percent-type" {
+            opts.percent_type = .Some(require_uint(args, i, raw.clone(), 4294967295)? % 256)
+            i += 1
+        } else if a == "--percent-ndigits" {
+            opts.percent_ndigits = .Some(require_uint(args, i, raw.clone(), 9)?)
+            i += 1
+        } else if a == "--percent-width" {
+            opts.percent_width = .Some(require_uint(args, i, raw.clone(), 4294967295)? % 256)
+            i += 1
+        } else if a == "--percent-space-before-unit" {
+            opts.percent_space_before_unit = std.text.ascii_lower_str(require_enum(args, i, raw.clone(), "default|always|never")?)
+            i += 1
+        } else if a == "--percent-color-green" || a == "--percent-color-yellow" || a == "--percent-color-red" {
+            let value = require_str(args, i, raw.clone())?
+            i += 1
+            let parsed = parse_color_value(value.clone(), opts.color_keys, opts.color_title, opts.color_output, opts.color_separator, opts.bright_color)?
+            if a == "--percent-color-green" { opts.percent_color_green = .Some(parsed.clone()) }
+            else if a == "--percent-color-yellow" { opts.percent_color_yellow = .Some(parsed.clone()) }
+            else { opts.percent_color_red = .Some(parsed.clone()) }
+        } else if a == "--bar-color-elapsed" || a == "--bar-color-total" || a == "--bar-color-border" {
+            let v = next_value(args, i)
+            if v is .Some(s) {
+                i += 1
+                let lv = std.text.ascii_lower_str(s.clone())
+                let parsed = if a == "--bar-color-elapsed" && lv == "auto" { "auto".clone() } else if s.len() == 0 { "".clone() } else {
+                    try { parse_color_value(s.clone(), opts.color_keys, opts.color_title, opts.color_output, opts.color_separator, opts.bright_color)? } catch { BadArg { .. } => "".clone() }
+                };
+                if a == "--bar-color-elapsed" { opts.bar_color_elapsed = .Some(parsed.clone()) }
+                else if a == "--bar-color-total" { opts.bar_color_total = .Some(parsed.clone()) }
+                else { opts.bar_color_border = .Some(parsed.clone()) }
+            } else {
+                if a == "--bar-color-elapsed" { opts.bar_color_elapsed = .Some("".clone()) }
+                else if a == "--bar-color-total" { opts.bar_color_total = .Some("".clone()) }
+                else { opts.bar_color_border = .Some("".clone()) }
+            }
+        } else if a.starts_with("--temp-color-") {
+            if next_value(args, i) is .Some(_) { i += 1 }
+        } else if a == "--temp-unit" {
+            opts.temp_unit = std.text.ascii_lower_str(require_enum(args, i, raw.clone(), "default|d|celsius|c|fahrenheit|f|kelvin|k")?)
+            i += 1
+        } else if a == "--temp-ndigits" {
+            let _ = require_uint(args, i, raw.clone(), 9)?
+            i += 1
+        } else if a == "--temp-space-before-unit" {
+            let _ = require_enum(args, i, raw.clone(), "default|always|never")?
+            i += 1
+        } else if a == "--bar-width" {
+            opts.bar_width = require_uint(args, i, raw.clone(), 4294967295)? % 256
+            i += 1
+        } else if a == "--bar-char-elapsed" || a == "--bar-char-total" || a == "--bar-border-left" || a == "--bar-border-right" || a == "--bar-border-left-elapsed" || a == "--bar-border-right-elapsed" {
+            let value = require_str(args, i, raw.clone())?
+            i += 1
+            if a == "--bar-char-elapsed" { opts.bar_char_elapsed = value.clone() }
+            else if a == "--bar-char-total" { opts.bar_char_total = value.clone() }
+            else if a == "--bar-border-left" { opts.bar_border_left = value.clone() }
+            else if a == "--bar-border-right" { opts.bar_border_right = value.clone() }
+            else if a == "--bar-border-left-elapsed" { opts.bar_border_left_elapsed = value.clone() }
+            else { opts.bar_border_right_elapsed = value.clone() }
+        } else if a == "--bar-color-elapsed" || a == "--bar-color-total" || a == "--bar-color-border" {
+            // handled earlier
+            if next_value(args, i) is .Some(_) { i += 1 }
+        } else if a == "--stat" {
+            let v = next_value(args, i)
+            if v is .Some(_) { i += 1 }
+            if bool_value(v) {
+                opts.show_stat = true
+                opts.show_errors = true
+            } else if v is .Some(s) {
+                let t = s.trim().clone()
+                let digits = t.len() > 0
+                for j in 0..t.len() {
+                    let c = t.byte(j)
+                    if c < '0' || c > '9' { digits = false; break }
+                };
+                if digits {
+                    opts.show_stat = true
+                    opts.show_errors = true
+                    opts.stat_ms = try { std.num.parse_i64(t)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+                } else {
+                    opts.show_stat = true
+                    opts.stat_ms = -1
+                }
+            } else {
+                opts.show_stat = true
+                opts.stat_ms = -1
+            }
+        } else if a == "--processing-timeout" {
+            opts.processing_timeout = require_int(args, i, raw.clone())?
+            i += 1
+        } else if a == "--thread" || a == "--detect-version" {
+            if next_value(args, i) is .Some(_) { i += 1 }
+        } else if a == "--wmi-timeout" {
+            let _ = require_uint(args, i, raw.clone(), 4294967295)?
+            i += 1
+        } else if a == "--ds-force-drm" {
+            let _ = require_enum(args, i, raw.clone(), "true|sysfs-only|false")?
+            i += 1
+        } else if a == "--dynamic-interval" {
+            let _ = require_uint(args, i, raw.clone(), 4294967295)?
+            i += 1
+        } else if a == "--watch" || a == "-w" {
+            let v = next_value(args, i)
+            if v is .Some(s) {
+                i += 1
+                let _ = require_uint_from_value(s, raw.clone(), 4294967295)?
+            }
+        } else if a == "--player-name" {
+            let value = require_str(args, i, raw.clone())?
+            i += 1
+            opts.format_overrides.push(("player".clone(), value))
+        } else if a == "--config" || a == "-c" {
+            let v = next_value(args, i)
+            if v is .None {
+                fail bad("usage: ${raw} <config>", 413)
+            };
+            let value = v ?? ""
+            i += 1
+            if opts.config_path is .Some(_) {
+                fail bad("only one config file can be loaded", 413)
+            };
+            opts.config_path = .Some(value.clone())
+        } else if a == "--key-value-separator" || a == "--plain" || a == "--no-color" || a == "--no-logo" {
+            fail bad("unknown option: ${raw}", 400)
+        } else if a.starts_with("--print-") {
+            if a.ends_with("structure") {
+                opts.print_structure = true
+            } else if a.starts_with("--print-") {
+                fail bad("unsupported print option: ${raw}", 415)
+            }
+        } else if a.starts_with("--") {
+            // Module-specific options were removed upstream; report migration hint.
+            let rest = raw[2..raw.len()].clone()
+            let modules = ["Battery", "BIOS", "Bluetooth", "BluetoothRadio", "Board", "Bootmgr", "Break", "Brightness", "Btrfs", "Camera", "Chassis", "Codec", "Command", "Colors", "CPU", "CPUCache", "CPUUsage", "Cursor", "Custom", "DateTime", "DE", "Display", "Disk", "DiskIO", "DNS", "Editor", "Font", "Gamepad", "GPU", "Host", "Icons", "InitSystem", "Kernel", "Keyboard", "LM", "Loadavg", "Locale", "LocalIp", "Logo", "Media", "Memory", "Monitor", "Mouse", "NetIO", "OpenCL", "OpenGL", "OS", "Packages", "PhysicalDisk", "PhysicalMemory", "Player", "PowerAdapter", "Processes", "PublicIp", "Separator", "Shell", "Sound", "Swap", "Terminal", "TerminalFont", "TerminalSize", "TerminalTheme", "Title", "Top", "Theme", "TPM", "Uptime", "Users", "Version", "Vulkan", "Wallpaper", "Weather", "WM", "Wifi", "WMTheme", "Zpool"]
+            let mod_hit = ""
+            for m in modules {
+                let ml = m.len()
+                let part = if rest.len() >= ml { rest[0..ml].clone() } else { "".clone() }
+                if rest.len() >= ml && std.text.ascii_lower_str(part) == std.text.ascii_lower_str(m) {
+                    if rest.len() == ml {
+                        mod_hit = m.clone()
+                        break
+                    } else if rest.byte(ml) == '-' {
+                        mod_hit = m.clone()
+                        break
                     }
                 }
-            }
-        } else if a == "--logo-position" || a == "--logo-width" || a == "--logo-height" || a == "--logo-padding-top" || a == "--logo-padding-bottom" || a == "--logo-padding-left" || a == "--logo-padding-right" || a == "--logo-padding" || a.starts_with("--logo-color-") || a == "--logo-color" || a.starts_with("--logo-") {
-            if i + 1 < args.len() {
-                let next = args[i + 1]
-                if next.len() == 0 || next.byte(0) != '-' {
-                    i += 1
-                }
-            }
-        } else if a == "--structure" || a == "-s" {
-            let value = requires_value(args, i, "--structure")?
-            i += 1
-            opts.structure = split_structure(value)
-            opts.structure_given = true
-        } else if a.starts_with("--structure=") {
-            opts.structure = split_structure(raw[12..raw.len()])
-            opts.structure_given = true
-        } else if a == "--key-value-separator" {
-            let value = requires_value(args, i, "--key-value-separator")?
-            i += 1
-            opts.key_value_separator = value.clone()
-        } else if a.starts_with("--key-value-separator=") {
-            opts.key_value_separator = raw[22..raw.len()].clone()
-        } else if a == "--show-errors" {
-            opts.show_errors = true
-        } else if a == "--color" || a == "--color-keys" || a == "--color-title" || a == "--color-output" || a == "--color-separator" {
-            let value = requires_value(args, i, "--color")?
-            i += 1
-            if a == "--color" {
-                if std.text.ascii_lower_str(value) == "always" { opts.color_mode = .Always }
-                else if std.text.ascii_lower_str(value) == "never" { opts.color_mode = .Never }
-                else if std.text.ascii_lower_str(value) == "auto" { opts.color_mode = .Auto }
-                else { fail BadArg { message: "invalid color mode: $value" } };
-                opts.color_explicit = true
-            }
-        } else if a == "--no-color" {
-            opts.color_mode = .Never
-            opts.color_explicit = true
-        } else if a.starts_with("--color=") {
-            let lower_text = raw[8..raw.len()].clone()
-            let value = std.text.ascii_lower_str(lower_text)
-            if value == "always" { opts.color_mode = .Always }
-            else if value == "never" { opts.color_mode = .Never }
-            else if value == "auto" { opts.color_mode = .Auto }
-            else { fail BadArg { message: "invalid color mode: ${raw[8..raw.len()]}" } };
-            opts.color_explicit = true
-        } else if a == "-c" || a == "--config" {
-            let value = requires_value(args, i, "--config")?
-            i += 1
-            opts.config_path = .Some(value.clone())
-        } else if a.starts_with("--config=") {
-            opts.config_path = .Some(raw[9..raw.len()].clone())
-        } else if a == "--processing-timeout" || a == "--ds-force-drm" || a == "--detect-version" || a == "--thread" || a == "--wmi-timeout" || a == "--stat" || a == "--player-name" || a == "--key-width" || a == "--key-padding-left" || a == "--key-type" || a == "--key-color" || a == "--key-color-title" || a == "--output-color" || a == "--separator-color" || a == "--title-color" || a == "--percent-type" || a == "--percent-ndigits" || a == "--percent-color-green" || a == "--percent-color-yellow" || a == "--percent-color-red" || a == "--percent-space-before-unit" || a == "--percent-width" || a == "--size-binary-prefix" || a == "--size-ndigits" || a == "--size-max-prefix" || a == "--size-space-before-unit" || a == "--freq-ndigits" || a == "--freq-space-before-unit" || a == "--fraction-ndigits" || a == "--fraction-trailing-zeros" || a == "--temp-unit" || a == "--temp-ndigits" || a == "--temp-color-green" || a == "--temp-color-yellow" || a == "--temp-color-red" || a == "--temp-space-before-unit" || a == "--duration-abbreviation" || a == "--duration-space-before-unit" || a == "--bar-char-elapsed" || a == "--bar-char-total" || a == "--bar-border-left" || a == "--bar-border-right" || a == "--bar-border-left-elapsed" || a == "--bar-border-right-elapsed" || a == "--bar-color-elapsed" || a == "--bar-color-total" || a == "--bar-color-border" || a == "--bar-width" || a == "--hide-cursor" || a == "--disable-linewrap" || a == "--dynamic-interval" || a == "--cycle" || a == "--cycle-prefix" || a == "--cycle-prefix-color" {
-            if i + 1 < args.len() {
-                let next = args[i + 1]
-                if next.len() > 0 && next.byte(0) != '-' { i += 1 }
-            }
-        } else if a.starts_with("--") && raw.ends_with("-key") && raw.len() > 6 {
-            let value = requires_value(args, i, raw.clone())?
-            i += 1
-            let part = raw[2..raw.len() - 4].clone()
-            let mod_name = std.text.ascii_lower_str(part)
-            opts.key_overrides.push((mod_name, value))
-        } else if a.starts_with("--") && raw.ends_with("-format") && raw.len() > 9 {
-            let value = requires_value(args, i, raw.clone())?
-            i += 1
-            let part = raw[2..raw.len() - 7].clone()
-            let mod_name = std.text.ascii_lower_str(part)
-            opts.format_overrides.push((mod_name, value))
-        } else if a.starts_with("--") {
-            // Module-specific options: --<module>-<key> [value], --<module>-format value.
-            let next_has_value = if i + 1 < args.len() {
-                let next = args[i + 1]
-                next.len() > 0 && next.byte(0) != '-'
-            } else { false };
-            if a.contains("-format") || a.contains("-key") || a.contains("-output-color") || a.contains("-key-color") || a.contains("-key-width") || a.contains("-key-icon") || a.contains("-temp") || a.contains("-percent") || a.contains("-show") || a.contains("-compact") || a.contains("-separate") || a.contains("-all") || a.contains("-folder") {
-                if next_has_value { i += 1 }
-            } else if next_has_value {
-                i += 1
-            } else {
-                fail BadArg { message: "unknown option: $raw" }
-            }
+            };
+            if mod_hit.len() > 0 {
+                let after = rest[mod_hit.len()..rest.len()].clone()
+                if after.len() == 0 || after.byte(0) != '-' {
+                    fail bad("unknown module key ${raw}", 477)
+                };
+                let sub_key = after[1..after.len()].clone()
+                if sub_key.len() == 0 || sub_key.byte(0) == '-' {
+                    fail bad("unknown module key ${raw}", 477)
+                };
+                // camelCase conversion
+                let json_key = ""
+                let up = false
+                for j in 0..sub_key.len() {
+                    let c = sub_key.byte(j)
+                    if c == '-' {
+                        if up { fail bad("invalid double `-` in module key ${raw}", 477) }
+                        up = true
+                    } else {
+                        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+                            fail bad("invalid character `${sub_key[j..j + 1]}` in module key ${raw}", 477)
+                        };
+                        if up {
+                            up = false
+                            if c >= 'a' && c <= 'z' {
+                                let upchars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                                let at = (c - 97).to_u64()
+                                json_key = "${json_key}${upchars[at..at + 1]}"
+                            } else {
+                                json_key = "${json_key}${sub_key[j..j + 1]}"
+                            }
+                        } else {
+                            json_key = "${json_key}${sub_key[j..j + 1]}"
+                        }
+                    }
+                };
+                let v = next_value(args, i)
+                let val_disp = if v is .Some(s) { "\"${s}\"" } else { "true".clone() }
+                let msg = "Unsupported module option: ${raw}\n       Support of module options has been removed. Please add the flag to the JSON config instead.\n       Example (demonstration only): `{ \"modules\": [ { \"type\": \"${std.text.ascii_lower_str(mod_hit)}\", \"${json_key}\": ${val_disp} } ] }`\n       See <https://github.com/fastfetch-cli/fastfetch/wiki/Configuration> for more information."
+                fail bad(msg, 477)
+            };
+            fail bad("unknown option: ${raw}", 400)
         } else if a.starts_with("-") {
-            fail BadArg { message: "unknown option: $raw" }
+            fail bad("unknown option: ${raw}", 400)
         } else {
-            // fastfetch treats a positional arg as a preset name; ignore unknown presets.
+            // positional preset/theme names are ignored
         };
         i += 1
     };
     opts
+}
+
+pub fn resolve_language_code(value: str, auto_fallback: bool) -> str fails { BadArg } {
+    let detected = value.len() == 0
+    let raw = if detected { "en".clone() } else { value.clone() }
+    let noenc = raw.split(".")[0].clone()
+    let nomod = noenc.split("@")[0].clone()
+    let language = std.text.ascii_lower_str(nomod)
+    if language.len() <= 1 {
+        if language == "c" { return "en".clone() }
+        if auto_fallback { return "en".clone() }
+        fail bad("Language '${language}' is not supported", 477)
+    };
+    let norm = language.clone()
+    if norm.len() > 2 {
+        if norm.byte(2) == '-' {
+            norm = "${norm[0..2]}_${norm[3..norm.len()]}"
+        } else if norm.byte(2) != '_' {
+            if auto_fallback { return "en".clone() }
+            fail bad("Language '${norm}' is not supported", 477)
+        }
+    };
+    if norm.starts_with("zh") {
+        if norm == "zh_cn" { return norm.clone() }
+        if norm == "zh_tw" { return norm.clone() }
+        if auto_fallback { return "en".clone() }
+        fail bad("Language '${norm}' is not supported", 477)
+    };
+    let langs = ["en", "ar", "cs", "de", "es", "fi", "fr", "gl", "he", "id", "it", "ja", "ko", "pl", "pt", "ru", "tr", "uk", "vi"]
+    let first2 = norm[0..2].clone()
+    for l in langs {
+        if first2 == l { return l.clone() }
+    };
+    if auto_fallback { return "en".clone() }
+    fail bad("Language '${norm}' is not supported", 477)
+}
+
+fn new_key_type(lower: str) -> str {
+    if lower == "none" { return "none" }
+    if lower == "icon" { return "icon" }
+    if lower == "string" { return "string" }
+    if lower == "both" { return "both-1" }
+    if lower == "both-0" { return "both-0" }
+    lower.clone()
+}
+
+fn require_uint_from_value(value: str, key: str, max: u64) -> u64 fails { BadArg } {
+    let t = value.trim().clone()
+    if t.len() == 0 { fail bad("usage: ${key} <num>", 479) }
+    for j in 0..t.len() {
+        let c = t.byte(j)
+        if c < '0' || c > '9' { fail bad("usage: ${key} <num>", 479) }
+    };
+    let parsed = try { std.num.parse_u64(t)? } catch { std.Malformed { .. } => u64.MAX, std.Overflow { .. } => u64.MAX }
+    if parsed == u64.MAX { fail bad("usage: ${key} <num>", 479) }
+    if parsed > max { fail bad("${key} must be between 0 and ${max}", 479) }
+    parsed
 }
 
 pub fn version_text() -> str {
