@@ -301,13 +301,13 @@ int bf_datetime_fields(char *out, unsigned long cap) {
 }
 
 
-#include <cpuid.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <fcntl.h>
 
 #if defined(__x86_64__) && defined(__GNUC__)
+#include <cpuid.h>
 #include "cpu_tables.inc"
 #include "logo_data.inc"
 static int bf_match_pattern_core(const char *pattern, const char *brand) {

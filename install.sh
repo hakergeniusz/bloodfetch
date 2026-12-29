@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build and install bloodfetch.
+# Install bloodfetch from a prebuilt GitHub release or build it from source.
 #
 # Local checkout:
 #   ./install.sh [options]
@@ -24,22 +24,25 @@ usage() {
     cat <<EOF
 Usage: ./install.sh [options]
 
-Build bloodfetch and install it to a bin directory. When run from a source
-checkout the local tree is built; when piped via curl the source archive is
-downloaded from GitHub first.
+Install bloodfetch to a bin directory. When run from a source checkout the
+local tree is built. When piped via curl, the matching prebuilt GitHub release
+asset is downloaded and verified with SHA-256; if no prebuilt asset is
+available, the source archive is downloaded and built with the Blood compiler.
 
 Options:
   --prefix DIR     Installation prefix (default: \$HOME/.local)
   --bin-dir DIR    Directory for the binary (default: \$prefix/bin)
-  --version TAG    Build a source tag/branch instead of main (default: main)
-  --no-build       Install an existing ./bloodfetch without rebuilding
+  --version TAG    Release tag or source ref (default: latest release)
+  --no-build       Install an existing ./bloodfetch without downloading/building
   -h, --help       Show this help
 
 Environment:
-  BLOOD            Blood compiler command (default: blood)
-  BLOOD_PKG_CACHE  Blood package cache directory
-  BLOOD_CPU        Set to generic for pre-AVX2 x86-64 machines
-  DESTDIR          Optional staging directory for package installs
+  BLOOD                 Blood compiler command (default: blood)
+  BLOOD_PKG_CACHE       Blood package cache directory
+  BLOOD_CPU             Set to generic for pre-AVX2 x86-64 builds
+  BLOODFETCH_FROM_SOURCE  Set to 1 to skip prebuilt assets and build source
+  BLOODFETCH_RELEASE_BASE Override the GitHub release download base URL
+  DESTDIR               Optional staging directory for package installs
 EOF
 }
 
@@ -119,36 +122,104 @@ if [ "$NO_BUILD" -eq 1 ]; then
     src=$SCRIPT_DIR/bloodfetch
     [ -x "$src" ] || { printf 'error: %s not found or not executable; build it first or omit --no-build\n' "$src" >&2; exit 1; }
 else
-    command -v "$BLOOD" >/dev/null 2>&1 || { printf 'error: blood compiler not found: %s\n' "$BLOOD" >&2; exit 1; }
     work=$(mktemp -d "${TMPDIR:-/tmp}/bloodfetch-install.XXXXXX")
-    src=$work/bloodfetch
-    build_dir=$SCRIPT_DIR
-    if [ "$local_tree" -eq 0 ]; then
-        command -v curl >/dev/null 2>&1 || { printf '%s\n' 'error: curl is required to download the bloodfetch source' >&2; exit 1; }
-        command -v tar >/dev/null 2>&1 || { printf '%s\n' 'error: tar is required to extract the bloodfetch source' >&2; exit 1; }
-        ref=${VERSION:-main}
-        case "$ref" in
-            main) archive_url="https://github.com/${REPO}/archive/refs/heads/main.tar.gz" ;;
-            *) archive_url="https://github.com/${REPO}/archive/refs/tags/${ref}.tar.gz" ;;
+    src=
+    prebuilt=0
+
+    if [ "$local_tree" -eq 0 ] && [ "${BLOODFETCH_FROM_SOURCE:-0}" != "1" ] && [ "$VERSION" != "main" ]; then
+        platform_suffix=
+        case "$(uname -s):$(uname -m)" in
+            Linux:x86_64|Linux:amd64) platform_suffix=x86_64-linux-gnu ;;
+            Linux:aarch64|Linux:arm64) platform_suffix=aarch64-linux-gnu ;;
         esac
-        archive=$work/source.tar.gz
-        build_dir=$work/src
-        printf 'Downloading bloodfetch source (%s)...\n' "$ref"
-        curl -fsSL --retry 3 --retry-delay 1 -o "$archive" "$archive_url" \
-            || { printf 'error: could not download %s\n' "$archive_url" >&2; exit 1; }
-        mkdir -p "$build_dir"
-        tar -xzf "$archive" -C "$build_dir" --strip-components=1 \
-            || { printf 'error: could not extract %s\n' "$archive" >&2; exit 1; }
-    fi
-    printf 'Building bloodfetch...\n'
-    (
-        cd "$build_dir"
-        if command -v nice >/dev/null 2>&1; then
-            nice -n 19 "$BLOOD" build bloodfetch.main -o "$src" --lto thin --opt 3
-        else
-            "$BLOOD" build bloodfetch.main -o "$src" --lto thin --opt 3
+
+        if [ -n "$platform_suffix" ] && command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
+            tag=
+            if [ -n "$VERSION" ] && [ "$VERSION" != "latest" ]; then
+                case "$VERSION" in
+                    v*) tag=$VERSION ;;
+                    *) tag="v$VERSION" ;;
+                esac
+            else
+                page=$(curl -fsSL --max-time 30 -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)
+                case "$page" in
+                    */tag/*) tag=${page##*/} ;;
+                esac
+            fi
+
+            if [ -n "$tag" ] && [ "$tag" != "latest" ]; then
+                ver=${tag#v}
+                asset="bloodfetch-${ver}-${platform_suffix}.tar.gz"
+                base=${BLOODFETCH_RELEASE_BASE:-https://github.com/${REPO}/releases/download}
+                asset_url="${base%/}/${tag}/${asset}"
+                archive=$work/$asset
+                sidecar=$archive.sha256
+
+                have_sha=0
+                if command -v sha256sum >/dev/null 2>&1; then
+                    have_sha=1
+                    sha_cmd="sha256sum"
+                elif command -v shasum >/dev/null 2>&1; then
+                    have_sha=1
+                    sha_cmd="shasum -a 256"
+                fi
+
+                if [ "$have_sha" -eq 1 ] && \
+                   curl -fsSL --retry 3 --retry-delay 1 -o "$archive" "$asset_url" && \
+                   curl -fsSL --retry 3 --retry-delay 1 -o "$sidecar" "${asset_url}.sha256"; then
+                    if ! (cd "$work" && $sha_cmd -c "$asset.sha256" >/dev/null 2>&1); then
+                        printf 'error: SHA-256 verification failed for %s\n' "$asset" >&2
+                        exit 1
+                    fi
+                    mkdir -p "$work/extract"
+                    if tar -xzf "$archive" -C "$work/extract"; then
+                        candidate=$work/extract/bloodfetch-${ver}/bloodfetch
+                        if [ ! -f "$candidate" ]; then
+                            candidate=$work/extract/bloodfetch
+                        fi
+                        if [ -f "$candidate" ]; then
+                            src=$candidate
+                            prebuilt=1
+                            printf 'Downloaded bloodfetch %s (%s), SHA-256 verified\n' "$ver" "$platform_suffix"
+                        fi
+                    fi
+                fi
+            fi
         fi
-    )
+    fi
+
+    if [ "$prebuilt" -eq 0 ]; then
+        command -v "$BLOOD" >/dev/null 2>&1 || { printf 'error: blood compiler not found: %s\n' "$BLOOD" >&2; exit 1; }
+        src=$work/bloodfetch
+        build_dir=$SCRIPT_DIR
+        if [ "$local_tree" -eq 0 ]; then
+            command -v curl >/dev/null 2>&1 || { printf '%s\n' 'error: curl is required to download the bloodfetch source' >&2; exit 1; }
+            command -v tar >/dev/null 2>&1 || { printf '%s\n' 'error: tar is required to extract the bloodfetch source' >&2; exit 1; }
+            ref=${VERSION:-main}
+            if [ "$ref" = "latest" ]; then ref=main; fi
+            case "$ref" in
+                main) archive_url="https://github.com/${REPO}/archive/refs/heads/main.tar.gz" ;;
+                *) archive_url="https://github.com/${REPO}/archive/refs/tags/${ref}.tar.gz" ;;
+            esac
+            archive=$work/source.tar.gz
+            build_dir=$work/src
+            printf 'Downloading bloodfetch source (%s)...\n' "$ref"
+            curl -fsSL --retry 3 --retry-delay 1 -o "$archive" "$archive_url" \
+                || { printf 'error: could not download %s\n' "$archive_url" >&2; exit 1; }
+            mkdir -p "$build_dir"
+            tar -xzf "$archive" -C "$build_dir" --strip-components=1 \
+                || { printf 'error: could not extract %s\n' "$archive" >&2; exit 1; }
+        fi
+        printf 'Building bloodfetch...\n'
+        (
+            cd "$build_dir"
+            if command -v nice >/dev/null 2>&1; then
+                nice -n 19 "$BLOOD" build bloodfetch.main -o "$src" --lto thin --opt 3
+            else
+                "$BLOOD" build bloodfetch.main -o "$src" --lto thin --opt 3
+            fi
+        )
+    fi
 fi
 
 install -d "$FINAL_DIR"

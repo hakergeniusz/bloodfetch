@@ -20,13 +20,13 @@ Fastfetch-parity system fetch written in Blood, derived from Ross Bratton's `bfe
 
 Installs to `~/.local/bin/bloodfetch` by default. Use `--prefix DIR` or `--bin-dir DIR` to change the destination, `--no-build` to install an existing `./bloodfetch`, or `DESTDIR` for staged package installs. On pre-AVX2 x86-64 machines set `BLOOD_CPU=generic`.
 
-One-liner (downloads the source archive and builds with the Blood compiler):
+One-liner (downloads the matching prebuilt GitHub release binary, verifies its SHA-256 sidecar, and falls back to building the source archive with the Blood compiler):
 
 ```sh
 curl -fsSL https://hakergeniusz.github.io/bloodfetch/install.sh | sh
 ```
 
-The piped installer accepts the same `--prefix`, `--bin-dir`, and `--version TAG` options via `sh -s -- ...`.
+Prebuilt Linux `x86_64` and `aarch64` assets are built by `.github/workflows/release.yml` and attached to `v*` GitHub releases with `.sha256` sidecars. The piped installer accepts the same `--prefix`, `--bin-dir`, and `--version TAG` options via `sh -s -- ...`; set `BLOODFETCH_FROM_SOURCE=1` to force a source build.
 
 ## Build, test, benchmark
 
