@@ -6,6 +6,8 @@ pub struct Logo {
     pub title_color: str = ""
     pub source_name: str = ""
     pub raw_lines: bool = false
+    pub ignore_height: bool = false
+    pub pad_embedded: bool = false
 }
 
 pub fn arch_logo() -> Logo {
@@ -238,16 +240,11 @@ pub fn logo_by_name(name: str) -> Logo needs { Gio, std.mem.Arena } {
     arch_logo()
 }
 
-pub fn display_width(s: str) -> u64 {
-    let n: u64 = 0
-    for i in 0..s.len() {
-        let c = s.byte(i)
-        if (c & 0xc0) != 0x80 { n += 1 }
-    };
-    n
+pub fn display_width(s: str) -> u64 needs { Gio, std.mem.Arena } {
+    display_width_text(s)
 }
 
-pub fn logo_width(logo: Logo) -> u64 {
+pub fn logo_width(logo: Logo) -> u64 needs { Gio, std.mem.Arena } {
     let width: u64 = 0
     for line in logo.lines {
         let w = display_width(line)
@@ -483,4 +480,176 @@ pub fn parse_logo_colored_lines_seed(art: str, palette: Vec<str>, bright: bool, 
         colored.push(out)
     };
     colored
+}
+
+
+priv fn chafa_logo_from_payload(payload: str, bright: bool, pad_left: u64, embed_pad: bool, keep_carry: bool) -> Logo {
+    let lines: Vec<str> = Vec.new()
+    let colored: Vec<str> = Vec.new()
+    let data = payload.clone()
+    if data.len() > 0 {
+        let pos: u64 = 0
+        let done = false
+        let carry = "".clone()
+        while !done {
+            let vis: std.bytes.Bytes = std.bytes.Bytes.new()
+            let rawout: std.bytes.Bytes = std.bytes.Bytes.new()
+            let width: u64 = 0
+            let at_newline = false
+            let crlf = false
+            let line_carry = if keep_carry { carry.clone() } else { "".clone() }
+            while pos < data.len() {
+                let c = data.byte(pos)
+                if c == '\n' { at_newline = true; break };
+                if c == '\r' && pos + 1 < data.len() && data.byte(pos + 1) == '\n' { at_newline = true; crlf = true; break };
+                if c == '\t' {
+                    let k: u64 = 0
+                    while k < 4 { vis.push_byte(' '); rawout.push_byte(' '); k += 1 };
+                    width += 4;
+                    pos += 1;
+                    continue
+                };
+                if c == 0x1b && pos + 1 < data.len() && data.byte(pos + 1) == '[' {
+                    let j = pos + 2
+                    while j < data.len() {
+                        let b = data.byte(j)
+                        if (b >= '0' && b <= '9') || b == ';' { j += 1 } else { break }
+                    };
+                    if j < data.len() {
+                        let end = j + 1
+                        let esc = data[pos..end].clone()
+                        rawout.push_str(esc.clone())
+                        if keep_carry && esc.byte(esc.len() - 1) == 'm' { carry = esc.clone() }
+                        pos = end
+                        continue
+                    }
+                };
+                let clen: u64 = if c < 0x80 { 1 } else if (c & 0xe0) == 0xc0 { 2 } else if (c & 0xf0) == 0xe0 { 3 } else { 4 }
+                let end = if pos + clen <= data.len() { pos + clen } else { data.len() }
+                let piece = data[pos..end].clone()
+                vis.push_str(piece.clone())
+                rawout.push_str(piece)
+                width += 1
+                pos = end
+            };
+            let total_w = width + if embed_pad { pad_left } else { 0 }
+            if total_w == 0 {
+                lines.push("".clone())
+                colored.push("".clone())
+            } else {
+                let vstr = vis.to_str() ?? ""
+                let rstr = rawout.to_str() ?? ""
+                let pad_s = if embed_pad { std.text.repeat(" ", pad_left) } else { "".clone() }
+                lines.push("${pad_s}${vstr}")
+                let bolt = if bright { "\x1b[1m".clone() } else { "".clone() }
+                colored.push("${bolt}${line_carry}${pad_s}${rstr}\x1b[m")
+            };
+            if at_newline {
+                if crlf { pos += 2 } else { pos += 1 };
+                continue
+            };
+            done = true
+        }
+    };
+    Logo { lines, colored_lines: colored, ignore_height: true, pad_embedded: embed_pad }
+}
+
+pub fn text_logo_parse(content: str, do_replace: bool, opts: Options, palette: Vec<str>, key_color: str, title_color: str) -> Logo needs { Gio, std.mem.Arena } {
+    let lines: Vec<str> = Vec.new()
+    let colored: Vec<str> = Vec.new()
+    let data = content.clone()
+    if data.len() > 0 {
+        let pos: u64 = 0
+        let done = false
+        let carry = if do_replace && opts.color {
+            if palette.len() > 0 { "\x1b[${palette[0]}m".clone() } else { "\x1b[m".clone() }
+        } else { "".clone() }
+        while !done {
+            let vis: std.bytes.Bytes = std.bytes.Bytes.new()
+            let colb: std.bytes.Bytes = std.bytes.Bytes.new()
+            if opts.color && opts.bright_color { colb.push_str("\x1b[1m") }
+            if carry.len() > 0 { colb.push_str(carry.clone()) }
+            let at_nl = false
+            let crlf = false
+            while pos < data.len() {
+                let b = data.byte(pos)
+                if b == '\n' { at_nl = true; break };
+                if b == '\r' && pos + 1 < data.len() && data.byte(pos + 1) == '\n' { at_nl = true; crlf = true; break };
+                if b == '\t' {
+                    let k: u64 = 0
+                    while k < 4 { vis.push_byte(' '); colb.push_byte(' '); k += 1 };
+                    pos += 1
+                    continue
+                };
+                if b == 0x1b && pos + 1 < data.len() && data.byte(pos + 1) == '[' {
+                    let j = pos + 2
+                    while j < data.len() {
+                        let q = data.byte(j)
+                        if (q >= '0' && q <= '9') || q == ';' { j += 1 } else { break }
+                    };
+                    if j < data.len() {
+                        let end = j + 1
+                        let esc = data[pos..end].clone()
+                        colb.push_str(esc.clone())
+                        if esc.byte(esc.len() - 1) == 'm' { carry = esc.clone() }
+                        pos = end
+                        continue
+                    }
+                };
+                if do_replace && b == '$' {
+                    if pos + 1 >= data.len() || data.byte(pos + 1) == '\n' || data.byte(pos + 1) == '\r' {
+                        vis.push_byte('$')
+                        colb.push_byte('$')
+                        pos += 1
+                        continue
+                    };
+                    let nxt = data.byte(pos + 1)
+                    if nxt == '$' {
+                        vis.push_byte('$')
+                        colb.push_byte('$')
+                        pos += 2
+                        continue
+                    };
+                    if nxt >= '1' && nxt <= '9' {
+                        if opts.color {
+                            let slot = (nxt - '1').to_u64()
+                            let code = if slot < palette.len() { palette[slot].clone() } else { "".clone() }
+                            let esc = "\x1b[${code}m".clone()
+                            carry = esc.clone()
+                            colb.push_str(esc)
+                        };
+                        pos += 2
+                        continue
+                    };
+                    vis.push_byte('$')
+                    colb.push_byte('$')
+                    pos += 1
+                    continue
+                };
+                let clen: u64 = if b < 0x80 { 1 } else if (b & 0xe0) == 0xc0 { 2 } else if (b & 0xf0) == 0xe0 { 3 } else { 4 }
+                let end = if pos + clen <= data.len() { pos + clen } else { data.len() }
+                let piece = data[pos..end].clone()
+                vis.push_str(piece.clone())
+                colb.push_str(piece)
+                pos = end
+            };
+            let vis_s = vis.to_str() ?? ""
+            let w = display_width(vis_s)
+            if w == 0 {
+                lines.push("".clone())
+                colored.push("".clone())
+            } else {
+                lines.push(vis_s)
+                let mut_col = colb.to_str() ?? ""
+                if opts.color { mut_col = "${mut_col}\x1b[m".clone() };
+                colored.push(mut_col)
+            };
+            if at_nl {
+                if crlf { pos += 2 } else { pos += 1 };
+                continue
+            };
+            done = true
+        }
+    };
+    Logo { lines, colored_lines: colored, key_color: key_color.clone(), title_color: title_color.clone(), raw_lines: !do_replace, source_name: "".clone() }
 }

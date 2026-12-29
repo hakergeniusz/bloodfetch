@@ -1762,3 +1762,1264 @@ int bf_ipv4_list(char *out, unsigned long cap) {
     freeifaddrs(ifas);
     return 1;
 }
+
+/* ---- logo source resolution, terminal response, raw and simple image logos ---- */
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <wordexp.h>
+
+static int bf_write_all(int fd, const void *buf, size_t len) {
+    const char *p = (const char *)buf;
+    while (len > 0) {
+        ssize_t n = write(fd, p, len);
+        if (n <= 0) return 0;
+        p += n; len -= (size_t)n;
+    }
+    return 1;
+}
+
+static int bf_path_is_file(const char *path) {
+    struct stat st;
+    return path && path[0] && stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static int bf_read_file_all(const char *path, unsigned char **out, size_t *out_len) {
+    *out = NULL; *out_len = 0;
+    int fd;
+    if (strcmp(path, "-") == 0) fd = 0;
+    else fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    struct stat st;
+    size_t cap = 4096;
+    if (fstat(fd, &st) == 0 && st.st_size > 0) cap = (size_t)st.st_size + 1;
+    unsigned char *buf = (unsigned char *)malloc(cap);
+    if (!buf) { if (fd != 0) close(fd); return 0; }
+    size_t used = 0;
+    for (;;) {
+        if (used == cap) {
+            cap *= 2;
+            unsigned char *nb = (unsigned char *)realloc(buf, cap);
+            if (!nb) { free(buf); if (fd != 0) close(fd); return 0; }
+            buf = nb;
+        }
+        ssize_t n = read(fd, buf + used, cap - used);
+        if (n <= 0) break;
+        used += (size_t)n;
+    }
+    if (fd != 0) close(fd);
+    if (used == 0) { free(buf); return 0; }
+    *out = buf; *out_len = used;
+    return 1;
+}
+
+/* ffLogoPrint updateLogoPath without media-cover */
+int bf_logo_resolve_path(const char *source, char *out, unsigned long cap) {
+    if (!source || !out || cap == 0) return 0;
+    out[0] = 0;
+    if (bf_path_is_file(source)) {
+        snprintf(out, cap, "%s", source);
+        return 1;
+    }
+    if (strcmp(source, "-") == 0) {
+        snprintf(out, cap, "%s", source);
+        return 1;
+    }
+    wordexp_t exp;
+    if (wordexp(source, &exp, 0) == 0) {
+        if (exp.we_wordc >= 1) {
+            size_t idx = exp.we_wordc > 1 ? (size_t)(time(NULL) % (time_t)exp.we_wordc) : 0;
+            if (bf_path_is_file(exp.we_wordv[idx])) {
+                snprintf(out, cap, "%s", exp.we_wordv[idx]);
+                wordfree(&exp);
+                return 1;
+            }
+        }
+        wordfree(&exp);
+    }
+    const char *home = getenv("HOME");
+    const char *xdg = getenv("XDG_DATA_HOME");
+    const char *dirs[8]; int nd = 0;
+    static char xdgpath[4096], homepath[4096];
+    if (xdg && xdg[0]) { snprintf(xdgpath, sizeof(xdgpath), "%s", xdg); dirs[nd++] = xdgpath; }
+    else if (home && home[0]) { snprintf(homepath, sizeof(homepath), "%s/.local/share", home); dirs[nd++] = homepath; }
+    dirs[nd++] = "/usr/local/share";
+    dirs[nd++] = "/usr/share";
+    char full[8192];
+    for (int i = 0; i < nd; i++) {
+        snprintf(full, sizeof(full), "%s/fastfetch/logos/%s", dirs[i], source);
+        if (bf_path_is_file(full)) { snprintf(out, cap, "%s", full); return 1; }
+    }
+    return 0;
+}
+
+/* terminal response querying (ports ffGetTerminalResponse + terminalsize_linux) */
+static int bf_ftty = -1;
+static struct termios bf_old_term;
+static void bf_restore_term(void) {
+    if (bf_ftty >= 0) tcsetattr(bf_ftty, TCSAFLUSH, &bf_old_term);
+}
+static const char *bf_wait_term_resp(void) {
+    int r = poll(&(struct pollfd){ .fd = bf_ftty, .events = POLLIN }, 1, 1000);
+    if (r <= 0) return "poll(/dev/tty) timeout or failed";
+    return NULL;
+}
+/* kind: 0 = CPR (\e[6n) returns X,Y; 1 = size (\e[18t) returns rows,cols; 2 = pixels (\e[14t) returns ypix,xpix */
+static const char *bf_term_request(const char *request, int kind, unsigned short *first, unsigned short *second) {
+    if (bf_ftty < 0) {
+        bf_ftty = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
+        if (bf_ftty < 0) return "open(\"/dev/tty\", O_RDWR | O_NOCTTY | O_CLOEXEC) failed";
+        if (tcgetattr(bf_ftty, &bf_old_term) == -1) return "tcgetattr(STDIN_FILENO, &oldTerm) failed";
+        struct termios new_term = bf_old_term;
+        new_term.c_lflag &= (tcflag_t) ~(ICANON | ECHO);
+        if (tcsetattr(bf_ftty, TCSAFLUSH, &new_term) == -1) return "tcsetattr(STDIN_FILENO, TCSAFLUSH, &newTerm)";
+        atexit(bf_restore_term);
+    }
+    bf_write_all(bf_ftty, request, strlen(request));
+    char buffer[1024];
+    size_t bytes = 0;
+    const char *err = bf_wait_term_resp();
+    if (err) return err;
+    while (1) {
+        if (bytes > 0) {
+            err = bf_wait_term_resp();
+            if (err) return err;
+        }
+        ssize_t n = read(bf_ftty, buffer + bytes, sizeof(buffer) - bytes - 1);
+        if (n <= 0) return "read(STDIN_FILENO, buffer, sizeof(buffer) - 1) failed";
+        bytes += (size_t)n;
+        buffer[bytes] = '\0';
+        unsigned short a = 0, b = 0;
+        if (kind == 0) {
+            char *p = buffer;
+            while (*p && (*p < '0' || *p > '9')) p++;
+            if (*p >= '0' && *p <= '9' && sscanf(p, "%hu;%hu", &a, &b) == 2) {
+                *first = b; /* X */ *second = a; /* Y */
+                return NULL;
+            }
+        } else if (kind == 1) {
+            if (sscanf(buffer, "\033[8;%hu;%hut", &a, &b) == 2) { *first = a; *second = b; return NULL; }
+        } else {
+            if (sscanf(buffer, "\033[4;%hu;%hut", &a, &b) == 2) { *first = a; *second = b; return NULL; }
+        }
+        if (bytes >= sizeof(buffer) - 1) return "vsscanf(buffer, format, args) failed";
+    }
+}
+
+static const char *bf_cpr_query(unsigned short *x, unsigned short *y) {
+    return bf_term_request("\033[6n", 0, x, y);
+}
+
+static int bf_logo_term_size(unsigned short *rows, unsigned short *cols, unsigned short *xpix, unsigned short *ypix) {
+    struct winsize ws;
+    memset(&ws, 0, sizeof(ws));
+    int fd = 1;
+    if (!isatty(fd)) fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (fd >= 0) {
+        if (ioctl(fd, TIOCGWINSZ, &ws) != 0) memset(&ws, 0, sizeof(ws));
+        if (fd != 1) close(fd);
+    }
+    if (ws.ws_row == 0 || ws.ws_col == 0) {
+        unsigned short r = 0, c = 0;
+        if (bf_term_request("\033[18t", 1, &r, &c) == NULL) { ws.ws_row = r; ws.ws_col = c; }
+    }
+    if (ws.ws_ypixel == 0 || ws.ws_xpixel == 0) {
+        unsigned short yp = 0, xp = 0;
+        if (bf_term_request("\033[14t", 2, &yp, &xp) == NULL) { ws.ws_ypixel = yp; ws.ws_xpixel = xp; }
+    }
+    *rows = ws.ws_row; *cols = ws.ws_col; *xpix = ws.ws_xpixel; *ypix = ws.ws_ypixel;
+    return (*rows > 0 && *cols > 0) ? 1 : 0;
+}
+
+static void bf_state_write(char *out, size_t cap, unsigned int w, unsigned int h, int flags) {
+    if (out && cap) snprintf(out, cap, "%u %u %d", w, h, flags);
+}
+
+/* ffLogoPrintCharsRaw: direct binary write, state out "logo_width logo_height post_flags" */
+int bf_logo_raw_print(const char *source, unsigned int width, unsigned int height, int position,
+        unsigned int pad_left, unsigned int pad_right, unsigned int pad_top, int show_errors,
+        char *out_state, unsigned long state_cap) {
+    if (out_state && state_cap) out_state[0] = 0;
+    char resolved[4096];
+    if (!bf_logo_resolve_path(source, resolved, sizeof(resolved))) {
+        if (show_errors) fprintf(stderr, "Logo: Failed to resolve logo source: %s\n", source);
+        return 0;
+    }
+    unsigned char *data = NULL;
+    size_t length = 0;
+    if (!bf_read_file_all(resolved, &data, &length)) {
+        if (show_errors) fprintf(stderr, "Logo: Failed to load file content from logo source: %s\n", source);
+        return 0;
+    }
+    unsigned int w = 0, h = 0;
+    int post_flags = 0;
+    /* position: 0 left, 1 top, 2 right, 3 auto (auto = left when not tty, matching ffLogoResolveAutoPosition) */
+    if (position == 3) {
+        unsigned int cols = 0;
+        if (isatty(1)) {
+            struct winsize ws; memset(&ws, 0, sizeof(ws));
+            if (ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) cols = ws.ws_col;
+        }
+        unsigned int lw = width + pad_left + pad_right;
+        position = (cols == 0 || (lw <= cols && cols - lw >= 32)) ? 0 : 1;
+    }
+    if (width == 0 || height == 0) {
+        if (position == 2 && width == 0) {
+            if (show_errors) fputs("Logo (image-raw): Must set logo width when using position right\n", stderr);
+            free(data);
+            return 0;
+        }
+        char *buf = NULL; size_t buflen = 0;
+        FILE *m = open_memstream(&buf, &buflen);
+        if (position == 0) fprintf(m, "\033[2J\033[3J\033[%u;%uH", pad_top + 1, pad_left + 1);
+        else if (position == 1) {
+            for (unsigned int i = 0; i < pad_top; i++) fputc('\n', m);
+            for (unsigned int i = 0; i < pad_left; i++) fputc(' ', m);
+        } else if (position == 2) {
+            fprintf(m, "\033[2J\033[3J\033[%u;9999999H\033[%uD", pad_top + 1, pad_right + width);
+        }
+        fwrite(data, 1, length, m);
+        fflush(m);
+        bf_write_all(1, buf, buflen);
+        fclose(m); free(buf);
+        if (position == 0 || position == 2) {
+            unsigned short x = 0, y = 0;
+            const char *err = bf_cpr_query(&x, &y);
+            if (err) {
+                if (show_errors) fprintf(stderr, "\nLogo (image-raw): fail to query cursor position: %s\n", err);
+                free(data);
+                bf_state_write(out_state, state_cap, 0, 0, 0);
+                return 1;
+            }
+            if (width + pad_left > x) x = (unsigned short)(width + pad_left);
+            if (position == 0) w = x + pad_right - 1;
+            h = y;
+            post_flags |= 1; /* emit \e[H after start reset */
+        } else {
+            post_flags |= 2; /* emit paddingRight newlines after start reset */
+        }
+    } else {
+        char *buf = NULL; size_t buflen = 0;
+        FILE *m = open_memstream(&buf, &buflen);
+        for (unsigned int i = 0; i < pad_top; i++) fputc('\n', m);
+        if (position == 2) fprintf(m, "\033[9999999C\033[%uD", pad_right + width);
+        else if (pad_left) fprintf(m, "\033[%uC", pad_left);
+        fwrite(data, 1, length, m);
+        fputc('\n', m);
+        if (position == 0) {
+            w = width + pad_left + pad_right;
+            h = pad_top + height;
+            fprintf(m, "\033[%uA", h);
+        } else if (position == 1) {
+            for (unsigned int i = 0; i < pad_right; i++) fputc('\n', m);
+        } else if (position == 2) {
+            fprintf(m, "\033[%uA", height);
+        }
+        fflush(m);
+        bf_write_all(1, buf, buflen);
+        fclose(m); free(buf);
+    }
+    free(data);
+    bf_state_write(out_state, state_cap, w, h, post_flags);
+    return 1;
+}
+
+static char *bf_base64_encode(const unsigned char *data, size_t len, size_t *outlen) {
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t n = ((len + 2) / 3) * 4;
+    char *out = (char *)malloc(n + 1);
+    if (!out) return NULL;
+    size_t o = 0;
+    for (size_t i = 0; i < len; i += 3) {
+        unsigned v = ((unsigned)data[i]) << 16;
+        if (i + 1 < len) v |= ((unsigned)data[i + 1]) << 8;
+        if (i + 2 < len) v |= (unsigned)data[i + 2];
+        out[o++] = tbl[(v >> 18) & 63];
+        out[o++] = tbl[(v >> 12) & 63];
+        out[o++] = i + 1 < len ? tbl[(v >> 6) & 63] : '=';
+        out[o++] = i + 2 < len ? tbl[v & 63] : '=';
+    }
+    out[o] = 0;
+    if (outlen) *outlen = o;
+    return out;
+}
+
+static int bf_process_append_stdout(char *const argv[], char **out, size_t *outlen) {
+    *out = NULL; *outlen = 0;
+    int fds[2];
+    if (pipe(fds) != 0) return -1;
+    pid_t pid = fork();
+    if (pid < 0) { close(fds[0]); close(fds[1]); return -1; }
+    if (pid == 0) {
+        close(fds[0]);
+        dup2(fds[1], 1);
+        close(fds[1]);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) { dup2(devnull, 2); close(devnull); }
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    close(fds[1]);
+    size_t cap = 4096, used = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) { close(fds[0]); waitpid(pid, NULL, 0); return -1; }
+    for (;;) {
+        if (used + 1 >= cap) { cap *= 2; char *nb = (char *)realloc(buf, cap); if (!nb) { free(buf); close(fds[0]); waitpid(pid, NULL, 0); return -1; } buf = nb; }
+        ssize_t n = read(fds[0], buf + used, cap - used - 1);
+        if (n <= 0) break;
+        used += (size_t)n;
+    }
+    close(fds[0]);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if (!WIFEXITED(status)) { free(buf); return -2; }
+    int code = WEXITSTATUS(status);
+    if (code == 127) { free(buf); return -3; }
+    while (used > 0) {
+        unsigned char c = (unsigned char)buf[used - 1];
+        if (c==' '||c=='\t'||c=='\n'||c=='\r'||c==0x0b||c==0x0c) used--; else break;
+    }
+    buf[used] = 0;
+    *out = buf; *outlen = used;
+    return 0;
+}
+
+static int bf_parse_icat_csi(const char *data, size_t length, size_t pos, size_t *end, unsigned *first, unsigned *second) {
+    if (pos + 2 >= length || data[pos] != '\033' || data[pos + 1] != '[') return 0;
+    unsigned values[2] = {0,0}; unsigned count = 0;
+    size_t i = pos + 2;
+    while (i < length) {
+        char c = data[i];
+        if (c >= '0' && c <= '9') { if (count == 0) count = 1; values[count - 1] = values[count - 1] * 10 + (unsigned)(c - '0'); ++i; }
+        else if (c == ';' && count == 1) { count = 2; ++i; }
+        else break;
+    }
+    if (i >= length) return 0;
+    if (data[i] == 'C' && count == 1) { *end = i + 1; *first = values[0]; *second = 0; return 1; }
+    if (data[i] == 'H' && count == 2) { *end = i + 1; *first = values[0]; *second = values[1]; return 2; }
+    return 0;
+}
+
+static void bf_append_icat_output(char **outbuf, size_t *outlen, const char *output, size_t olen, unsigned pad_left) {
+    size_t pos = 0, offset = 0;
+    if (olen > 0 && output[0] == '\r') {
+        size_t cursor = 1, end = 0; unsigned first = 0, second = 0;
+        int kind = bf_parse_icat_csi(output, olen, cursor, &end, &first, &second);
+        if (kind == 1) { offset = first; cursor = end; }
+        else if (kind == 2 && second >= pad_left + 1) { offset = second - pad_left - 1; cursor = end; }
+        if (cursor + 1 < olen && output[cursor] == '\033' && output[cursor + 1] == '_') pos = cursor;
+    }
+    if (pos == 0) {
+        *outbuf = (char *)malloc(olen + 1);
+        memcpy(*outbuf, output, olen); (*outbuf)[olen] = 0; *outlen = olen;
+        return;
+    }
+    char pre[64]; int plen = 0;
+    if (offset > 0) plen = snprintf(pre, sizeof(pre), "\033[%uC", (unsigned)offset);
+    size_t tail = olen - pos;
+    *outbuf = (char *)malloc((size_t)plen + tail + 1);
+    if (plen) memcpy(*outbuf, pre, (size_t)plen);
+    memcpy(*outbuf + plen, output + pos, tail);
+    (*outbuf)[plen + tail] = 0; *outlen = (size_t)plen + tail;
+}
+
+/* simple image printers: kind 0 iterm, 1 kitty-direct, 2 kitty-icat */
+#define BF_SIMPLE_FAIL() do { bf_state_write(out_state, state_cap, 0, 0, start_emitted ? 4 : 0); return 0; } while (0)
+#define BF_EMIT_START() do { if (start_seq && !start_emitted) { bf_write_all(1, start_seq, strlen(start_seq)); start_emitted = 1; } } while (0)
+int bf_logo_image_simple(int kind, const char *source, unsigned int width, unsigned int height,
+        int preserve_aspect, int position, unsigned int pad_left, unsigned int pad_right,
+        unsigned int pad_top, int show_errors, const char *start_seq, char *out_state, unsigned long state_cap) {
+    if (out_state && state_cap) out_state[0] = 0;
+    unsigned int w = 0, h = 0;
+    int start_emitted = 0;
+    /* resolve auto position for simple image types */
+    if (position == 3) {
+        unsigned int cols = 0;
+        if (isatty(1)) { struct winsize ws; memset(&ws, 0, sizeof(ws)); if (ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) cols = ws.ws_col; }
+        unsigned int lw = width + pad_left + pad_right;
+        position = (cols == 0 || (lw <= cols && cols - lw >= 32)) ? 0 : 1;
+    }
+    if (kind == 0) {
+        if (!bf_path_is_file(source)) {
+            if (show_errors) fputs("Logo (iterm): Failed to load image file\n", stderr);
+            BF_SIMPLE_FAIL();
+        }
+        unsigned char *data = NULL; size_t dlen = 0;
+        if (!bf_read_file_all(source, &data, &dlen)) {
+            if (show_errors) fputs("Logo (iterm): Failed to load image file\n", stderr);
+            BF_SIMPLE_FAIL();
+        }
+        BF_EMIT_START();
+        size_t blen = 0;
+        char *b64 = bf_base64_encode(data, dlen, &blen);
+        free(data);
+        if (!b64) BF_SIMPLE_FAIL();
+        int in_tmux = 0;
+        const char *term = getenv("TERM");
+        if (term && (strncmp(term, "screen", 6) == 0 || strncmp(term, "tmux", 4) == 0)) in_tmux = 1;
+        char *buf = NULL; size_t buflen = 0;
+        FILE *m = open_memstream(&buf, &buflen);
+        if (width == 0 || height == 0) {
+            if (position == 0) fprintf(m, "\033[2J\033[3J\033[%u;%uH", pad_top + 1, pad_left + 1);
+            else if (position == 1) {
+                for (unsigned i = 0; i < pad_top; i++) fputc('\n', m);
+                for (unsigned i = 0; i < pad_left; i++) fputc(' ', m);
+            } else if (position == 2) {
+                if (width == 0) {
+                    if (show_errors) fputs("Logo (iterm): Must set logo width when using position right\n", stderr);
+                    fclose(m); free(buf); free(b64); BF_SIMPLE_FAIL();
+                }
+                fprintf(m, "\033[2J\033[3J\033[%u;9999999H\033[%uD", pad_top + 1, pad_right + width);
+            }
+            if (in_tmux) fputs("\033Ptmux;\033", m);
+            if (width) fprintf(m, "\033]1337;File=inline=1;width=%u:%s\a", width, b64);
+            else fprintf(m, "\033]1337;File=inline=1:%s\a", b64);
+            if (in_tmux) fputs("\033\\", m);
+            fflush(m);
+            BF_EMIT_START();
+            bf_write_all(1, buf, buflen);
+            fclose(m); free(buf); free(b64);
+            if (position == 0 || position == 2) {
+                unsigned short x = 0, y = 0;
+                const char *err = bf_cpr_query(&x, &y);
+                if (err) {
+                    fprintf(stderr, "\nLogo (iterm): fail to query cursor position: %s\n", err);
+                    bf_state_write(out_state, state_cap, 0, 0, start_emitted ? 4 : 0);
+                    return 1;
+                }
+                if (x < pad_left + width) x = (unsigned short)(pad_left + width);
+                if (position == 0) w = x + pad_right - 1;
+                h = y;
+                bf_write_all(1, " \033[H", 5);
+            } else if (position == 1) {
+                for (unsigned i = 0; i < pad_right; i++) bf_write_all(1, "\n", 1);
+            }
+            bf_state_write(out_state, state_cap, w, h, start_emitted ? 4 : 0);
+            return 1;
+        }
+        for (unsigned i = 0; i < pad_top; i++) fputc('\n', m);
+        if (position == 2) fprintf(m, "\033[9999999C\033[%uD", pad_right + width);
+        else if (pad_left) fprintf(m, "\033[%uC", pad_left);
+        if (in_tmux) fputs("\033Ptmux;\033", m);
+        fprintf(m, "\033]1337;File=inline=1;width=%u;height=%u;preserveAspectRatio=%u:%s\a", width, height, preserve_aspect ? 1u : 0u, b64);
+        if (in_tmux) fputs("\033\\", m);
+        fputc('\n', m);
+        if (position == 0) { w = width + pad_left + pad_right; h = pad_top + height; fprintf(m, "\033[%uA", h); }
+        else if (position == 1) { for (unsigned i = 0; i < pad_right; i++) fputc('\n', m); }
+        else if (position == 2) { fputs("\033[1G", m); fprintf(m, "\033[%uA", height); }
+        fflush(m);
+        BF_EMIT_START();
+        bf_write_all(1, buf, buflen);
+        fclose(m); free(buf); free(b64);
+        bf_state_write(out_state, state_cap, w, h, start_emitted ? 4 : 0);
+        return 1;
+    } else if (kind == 1) {
+        if (!bf_path_is_file(source)) {
+            if (show_errors) fputs("Logo (kitty-direct): Failed to load image file\n", stderr);
+            BF_SIMPLE_FAIL();
+        }
+        BF_EMIT_START();
+        size_t blen = 0;
+        char *b64 = bf_base64_encode((const unsigned char *)source, strlen(source), &blen);
+        if (!b64) BF_SIMPLE_FAIL();
+        int in_tmux = 0;
+        const char *term = getenv("TERM");
+        if (term && (strncmp(term, "screen", 6) == 0 || strncmp(term, "tmux", 4) == 0)) in_tmux = 1;
+        char *buf = NULL; size_t buflen = 0;
+        FILE *m = open_memstream(&buf, &buflen);
+        if (width == 0 || height == 0) {
+            if (position == 0) fprintf(m, "\033[2J\033[3J\033[%u;%uH", pad_top + 1, pad_left + 1);
+            else if (position == 1) {
+                for (unsigned i = 0; i < pad_top; i++) fputc('\n', m);
+                for (unsigned i = 0; i < pad_left; i++) fputc(' ', m);
+            } else if (position == 2) {
+                if (width == 0) {
+                    if (show_errors) fputs("Logo (iterm): Must set logo width when using position right\n", stderr);
+                    fclose(m); free(buf); free(b64); BF_SIMPLE_FAIL();
+                }
+                fprintf(m, "\033[2J\033[3J\033[%u;9999999H\033[%uD", pad_top + 1, pad_right + width);
+            }
+            if (in_tmux) fputs("\033Ptmux;\033", m);
+            if (width) fprintf(m, "\033_Ga=T,f=100,t=f,c=%u;%s", width, b64);
+            else fprintf(m, "\033_Ga=T,f=100,t=f;%s", b64);
+            if (in_tmux) fputc('\033', m);
+            fputs("\033\\", m);
+            if (in_tmux) fputs("\033\\", m);
+            fflush(m);
+            BF_EMIT_START();
+            bf_write_all(1, buf, buflen);
+            fclose(m); free(buf); free(b64);
+            if (position == 0 || position == 2) {
+                unsigned short x = 0, y = 0;
+                const char *err = bf_cpr_query(&x, &y);
+                if (err) {
+                    if (show_errors) fprintf(stderr, "\nLogo (kitty-direct): fail to query cursor position: %s\n", err);
+                    bf_state_write(out_state, state_cap, 0, 0, start_emitted ? 4 : 0);
+                    return 1;
+                }
+                if (x < pad_left + width) x = (unsigned short)(pad_left + width);
+                if (position == 0) w = x + pad_right - 1;
+                h = y;
+                bf_write_all(1, "\033[H", 3);
+            } else if (position == 1) {
+                for (unsigned i = 0; i < pad_right; i++) bf_write_all(1, "\n", 1);
+            }
+            bf_state_write(out_state, state_cap, w, h, start_emitted ? 4 : 0);
+            return 1;
+        }
+        for (unsigned i = 0; i < pad_top; i++) fputc('\n', m);
+        if (position == 2) fprintf(m, "\033[9999999C\033[%uD", pad_right + width);
+        else if (pad_left) fprintf(m, "\033[%uC", pad_left);
+        if (in_tmux) fputs("\033Ptmux;\033", m);
+        fprintf(m, "\033_Ga=T,f=100,t=f,c=%u,r=%u;%s\033\\", width, height, b64);
+        if (in_tmux) fputs("\033\\", m);
+        fputc('\n', m);
+        if (position == 0) { w = width + pad_left + pad_right; h = pad_top + height; fprintf(m, "\033[%uA", h); }
+        else if (position == 1) { for (unsigned i = 0; i < pad_right; i++) fputc('\n', m); }
+        else if (position == 2) { fputs("\033[1G", m); fprintf(m, "\033[%uA", height); }
+        fflush(m);
+        BF_EMIT_START();
+            bf_write_all(1, buf, buflen);
+        fclose(m); free(buf); free(b64);
+        bf_state_write(out_state, state_cap, w, h, start_emitted ? 4 : 0);
+        return 1;
+    } else if (kind == 2) {
+        if (!bf_path_is_file(source)) {
+            if (show_errors) fputs("Logo (kitty-icat): Failed to load image file\n", stderr);
+            BF_SIMPLE_FAIL();
+        }
+        BF_EMIT_START();
+        if (position == 1 && width) {
+            if (show_errors) fputs("Logo (kitty-icat): position top is not supported when logo width is set\n", stderr);
+            BF_SIMPLE_FAIL();
+        }
+        if (position == 2) {
+            if (show_errors) fputs("Logo (kitty-icat): position right is not supported\n", stderr);
+            BF_SIMPLE_FAIL();
+        }
+        char *prefix = NULL; size_t prelen = 0;
+        FILE *m = open_memstream(&prefix, &prelen);
+        if (position == 0) fprintf(m, "\033[2J\033[3J\033[%u;%uH", pad_top + 1, pad_left + 1);
+        else if (position == 1) {
+            if (width == 0) {
+                for (unsigned i = 0; i < pad_top; i++) fputc('\n', m);
+                for (unsigned i = 0; i < pad_left; i++) fputc(' ', m);
+            }
+        }
+        fflush(m);
+        char place[64];
+        char *out = NULL; size_t olen = 0;
+        int rc;
+        if (width) {
+            snprintf(place, sizeof(place), "--place=%ux%u@%ux%u", width, height == 0 ? 9999u : height, pad_left, pad_top);
+            char *argv[] = { "kitten", "icat", "-n", "--stdin=no", "--align=center", place, "--scale-up", (char *)source, NULL };
+            rc = bf_process_append_stdout(argv, &out, &olen);
+        } else {
+            char *argv[] = { "kitten", "icat", "-n", "--stdin=no", "--align=left", (char *)source, NULL };
+            rc = bf_process_append_stdout(argv, &out, &olen);
+        }
+        if (rc != 0) {
+            const char *err = rc == -3 ? "command not found" : (rc == -2 ? "child process exited abnormally" : "posix_spawnp() failed");
+            if (show_errors) fprintf(stderr, "Logo (kitty-icat): running `kitten icat` failed %s\n", err);
+            fclose(m); free(prefix); if (out) free(out);
+            BF_SIMPLE_FAIL();
+        }
+        if (olen == 0) {
+            if (show_errors) fputs("Logo (kitty-icat): `kitten icat` returned empty output\n", stderr);
+            fclose(m); free(prefix); free(out);
+            BF_SIMPLE_FAIL();
+        }
+        char *combined = NULL; size_t clen = 0;
+        bf_append_icat_output(&combined, &clen, out, olen, pad_left);
+        free(out);
+        fflush(m);
+        BF_EMIT_START();
+        bf_write_all(1, prefix, prelen);
+        if (clen) bf_write_all(1, combined, clen);
+        free(combined);
+        fclose(m); free(prefix);
+        if (position == 0) {
+            unsigned short x = 0, y = 0;
+            const char *err = bf_cpr_query(&x, &y);
+            if (err) {
+                fprintf(stderr, "\nLogo (kitty-icat): fail to query cursor position: %s\n", err);
+                bf_state_write(out_state, state_cap, 0, 0, 0);
+                return 1;
+            }
+            if (x < pad_left + width) x = (unsigned short)(pad_left + width);
+            w = x + pad_right - 1;
+            h = y;
+            bf_write_all(1, "\033[H", 3);
+        } else if (position == 1) {
+            for (unsigned i = 0; i < pad_right; i++) bf_write_all(1, "\n", 1);
+        }
+        bf_state_write(out_state, state_cap, w, h, start_emitted ? 4 : 0);
+        return 1;
+    }
+    BF_SIMPLE_FAIL();
+}
+
+#undef BF_SIMPLE_FAIL
+#undef BF_EMIT_START
+
+/* ---- slow image path: ImageMagick7 decode, sixel/kitty/chafa rendering ---- */
+#include <MagickCore/MagickCore.h>
+typedef struct ChafaSymbolMap ChafaSymbolMap;
+typedef struct ChafaCanvasConfig ChafaCanvasConfig;
+typedef struct ChafaCanvas ChafaCanvas;
+typedef struct ChafaTermInfo ChafaTermInfo;
+typedef unsigned char guint8;
+typedef struct BfGString { char *str; unsigned long len; unsigned long allocated_len; } BfGString;
+typedef struct BfGError { unsigned int domain; int code; char *message; } BfGError;
+enum { BF_CHAFA_PIXEL_RGBA8_UNASSOCIATED = 4, BF_CHAFA_CANVAS_MODE_MAX = 8, BF_CHAFA_COLOR_SPACE_MAX = 2, BF_CHAFA_DITHER_MODE_MAX = 4 };
+
+static void *bf_magick_handle = NULL;
+static MagickBooleanType (*bf_MagickCoreGenesis)(const char *, const MagickBooleanType);
+static void (*bf_MagickCoreTerminus)(void);
+static ExceptionInfo *(*bf_AcquireExceptionInfo)(void);
+static void (*bf_DestroyExceptionInfo)(ExceptionInfo *);
+static ImageInfo *(*bf_AcquireImageInfo)(void);
+static void (*bf_DestroyImageInfo)(ImageInfo *);
+static Image *(*bf_ReadImage)(const ImageInfo *, ExceptionInfo *);
+static void (*bf_DestroyImageList)(Image *);
+static size_t (*bf_CopyMagickString)(char *, const char *, size_t);
+static void *(*bf_ImageToBlob)(const ImageInfo *, Image *, size_t *, ExceptionInfo *);
+static Image *(*bf_ResizeImage)(const Image *, size_t, size_t, FilterType, ExceptionInfo *);
+
+static int bf_magick_load(void) {
+    if (bf_magick_handle) return 1;
+    static const char *names[] = {
+        "libMagickCore-7.Q16HDRI.so", "libMagickCore-7.Q16HDRI.so.10",
+        "libMagickCore-7.Q16.so", "libMagickCore-7.Q16.so.10",
+        "libMagickCore-7.so", "libMagickCore-7.so.10",
+        "libMagickCore-7.Q16HDRI.so.11", "libMagickCore-7.Q16.so.11",
+        NULL
+    };
+    for (int i = 0; names[i]; i++) {
+        bf_magick_handle = dlopen(names[i], RTLD_LAZY | RTLD_LOCAL);
+        if (bf_magick_handle) break;
+    }
+    if (!bf_magick_handle) return 0;
+    #define BF_MSYM(var, name) do { *(void **)(&var) = dlsym(bf_magick_handle, name); if (!var) { bf_magick_handle = NULL; return 0; } } while (0)
+    BF_MSYM(bf_MagickCoreGenesis, "MagickCoreGenesis");
+    BF_MSYM(bf_MagickCoreTerminus, "MagickCoreTerminus");
+    BF_MSYM(bf_AcquireExceptionInfo, "AcquireExceptionInfo");
+    BF_MSYM(bf_DestroyExceptionInfo, "DestroyExceptionInfo");
+    BF_MSYM(bf_AcquireImageInfo, "AcquireImageInfo");
+    BF_MSYM(bf_DestroyImageInfo, "DestroyImageInfo");
+    BF_MSYM(bf_ReadImage, "ReadImage");
+    BF_MSYM(bf_DestroyImageList, "DestroyImageList");
+    BF_MSYM(bf_CopyMagickString, "CopyMagickString");
+    BF_MSYM(bf_ImageToBlob, "ImageToBlob");
+    BF_MSYM(bf_ResizeImage, "ResizeImage");
+    #undef BF_MSYM
+    return 1;
+}
+
+static void *bf_zlib_handle = NULL;
+static int (*bf_compressBound)(unsigned long) = NULL;
+static int (*bf_compress2)(unsigned char *, unsigned long *, const unsigned char *, unsigned long, int) = NULL;
+static int bf_zlib_load(void) {
+    if (bf_zlib_handle) return bf_compress2 != NULL;
+    bf_zlib_handle = dlopen("libz.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (!bf_zlib_handle) bf_zlib_handle = dlopen("libz.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!bf_zlib_handle) return 0;
+    *(void **)(&bf_compressBound) = dlsym(bf_zlib_handle, "compressBound");
+    *(void **)(&bf_compress2) = dlsym(bf_zlib_handle, "compress2");
+    return bf_compressBound && bf_compress2;
+}
+
+/* returns 0 success, 1 init error, 2 run error */
+static int bf_magick_encode(const char *source, const char *magick, int magick_len,
+        unsigned int *pix_w, unsigned int *pix_h, unsigned char **out_blob, size_t *out_len) {
+    *out_blob = NULL; *out_len = 0;
+    if (!bf_magick_load()) return 1;
+    int result = 2;
+    ExceptionInfo *exception = NULL;
+    Image *image = NULL;
+    ImageInfo *info_out = NULL;
+    void *blob = NULL;
+    size_t length = 0;
+    bf_MagickCoreGenesis(NULL, MagickFalse);
+    exception = bf_AcquireExceptionInfo();
+    if (!exception) goto cleanup;
+    ImageInfo *info_in = bf_AcquireImageInfo();
+    if (!info_in) goto cleanup;
+    bf_CopyMagickString(info_in->filename, source, strlen(source) + 1);
+    image = bf_ReadImage(info_in, exception);
+    bf_DestroyImageInfo(info_in);
+    if (!image) goto cleanup;
+    if (*pix_w == 0 && *pix_h == 0) {
+        *pix_w = (unsigned int)image->columns;
+        *pix_h = (unsigned int)image->rows;
+    } else if (*pix_w == 0) {
+        *pix_w = (unsigned int)((double)image->columns / (double)image->rows * *pix_h);
+    } else if (*pix_h == 0) {
+        *pix_h = (unsigned int)((double)image->rows / (double)image->columns * *pix_w);
+    }
+    if (*pix_w == 0 || *pix_h == 0) goto cleanup;
+    {
+        Image *resized = bf_ResizeImage(image, *pix_w, *pix_h, UndefinedFilter, exception);
+        bf_DestroyImageList(image);
+        image = resized;
+        if (!image) goto cleanup;
+    }
+    info_out = bf_AcquireImageInfo();
+    if (!info_out) goto cleanup;
+    bf_CopyMagickString(info_out->magick, magick, (size_t)magick_len);
+    if (strcmp(magick, "RGBA") == 0) image->depth = 8;
+    blob = bf_ImageToBlob(info_out, image, &length, exception);
+    if (!blob || length == 0) goto cleanup;
+    *out_blob = (unsigned char *)blob;
+    *out_len = length;
+    blob = NULL;
+    result = 0;
+cleanup:
+    if (info_out) bf_DestroyImageInfo(info_out);
+    if (image) bf_DestroyImageList(image);
+    if (exception) bf_DestroyExceptionInfo(exception);
+    if (blob) free(blob);
+    bf_MagickCoreTerminus();
+    bf_magick_handle = NULL; /* leak library like fastfetch */
+    return result;
+}
+
+static int bf_logo_get_char_dims(double *char_w, double *char_h) {
+    unsigned short rows = 0, cols = 0, xpix = 0, ypix = 0;
+    if (bf_logo_term_size(&rows, &cols, &xpix, &ypix)) {
+        *char_w = (double)xpix / (double)cols;
+        *char_h = (double)ypix / (double)rows;
+    } else {
+        *char_w = 0.0; *char_h = 0.0;
+    }
+    return *char_w > 1.0 && *char_h > 1.0;
+}
+
+static int bf_logo_resolve_auto_pos(int requested_pos, unsigned int logo_width_chars, unsigned int pad_left, unsigned int pad_right) {
+    if (requested_pos != 3) return requested_pos;
+    unsigned int cols = 0;
+    if (isatty(1)) {
+        struct winsize ws; memset(&ws, 0, sizeof(ws));
+        if (ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) cols = ws.ws_col;
+    }
+    unsigned int lw = logo_width_chars + pad_left + pad_right;
+    return (cols == 0 || (lw <= cols && cols - lw >= 32)) ? 0 : 1;
+}
+
+static void bf_logo_result_write(const char *start_seq, const char *padding_top,
+        int position, unsigned int pad_left, unsigned int pad_right, unsigned int char_width,
+        unsigned int logo_height, const unsigned char *payload, size_t len,
+        unsigned int *out_w, unsigned int *out_h) {
+    if (start_seq) bf_write_all(1, start_seq, strlen(start_seq));
+    if (padding_top && padding_top[0]) bf_write_all(1, padding_top, strlen(padding_top));
+    char posbuf[64];
+    if (position == 2) {
+        int n = snprintf(posbuf, sizeof(posbuf), "\033[9999999C\033[%uD", pad_right + char_width);
+        bf_write_all(1, posbuf, (size_t)n);
+    } else if (pad_left) {
+        int n = snprintf(posbuf, sizeof(posbuf), "\033[%uC", pad_left);
+        bf_write_all(1, posbuf, (size_t)n);
+    }
+    bf_write_all(1, payload, len);
+    if (position != 1) {
+        int n = snprintf(posbuf, sizeof(posbuf), "\033[1G\033[%uA", logo_height);
+        bf_write_all(1, posbuf, (size_t)n);
+    }
+    if (position != 0) {
+        *out_w = 0; *out_h = 0;
+    } else {
+        *out_w = char_width + pad_left + pad_right;
+        *out_h = logo_height;
+    }
+}
+
+/* kind: 0 sixel, 1 kitty */
+int bf_logo_image_slow(int kind, const char *source, unsigned int width_chars, unsigned int height_chars,
+        int position, unsigned int pad_left, unsigned int pad_right, unsigned int pad_top,
+        int show_errors, const char *start_seq, char *out_state, unsigned long state_cap) {
+    if (out_state && state_cap) out_state[0] = 0;
+    double char_w = 0.0, char_h = 0.0;
+    if (!bf_logo_get_char_dims(&char_w, &char_h)) {
+        if (show_errors) fputs("Logo: getCharacterPixelDimensions() failed\n", stderr);
+        return 0;
+    }
+    unsigned int pix_w = (unsigned int)ceil((double)width_chars * char_w);
+    unsigned int pix_h = (unsigned int)ceil((double)height_chars * char_h);
+    char real_src[PATH_MAX];
+    if (!realpath(source, real_src)) {
+        if (show_errors) fputs("Logo: Querying realpath of the image source failed\n", stderr);
+        return 0;
+    }
+    unsigned char *blob = NULL; size_t blen = 0;
+    int enc = 0;
+    if (kind == 0) {
+        enc = bf_magick_encode(source, "SIXEL", 6, &pix_w, &pix_h, &blob, &blen);
+    } else {
+        enc = bf_magick_encode(source, "RGBA", 5, &pix_w, &pix_h, &blob, &blen);
+        if (enc == 0 && blen != (size_t)pix_w * pix_h * 4) {
+            free(blob); blob = NULL;
+            if (show_errors) fputs("Logo: Image Magick did not return an RGBA8 buffer\n", stderr);
+            return 0;
+        }
+    }
+    if (enc != 0) {
+        if (show_errors) fprintf(stderr, "Logo: %s\n", enc == 1 ? "Image Magick library not found" : "Failed to load / convert the image source");
+        if (blob) free(blob);
+        return 0;
+    }
+    unsigned int char_width = (unsigned int)ceil((double)pix_w / char_w);
+    unsigned int char_height = (unsigned int)ceil((double)pix_h / char_h);
+    position = bf_logo_resolve_auto_pos(position, char_width, pad_left, pad_right);
+    unsigned int logo_height = char_height + pad_top - 1;
+    char *padding_top = NULL; size_t ptlen = 0;
+    if (pad_top) {
+        padding_top = (char *)malloc(pad_top + 1);
+        memset(padding_top, '\n', pad_top);
+        padding_top[pad_top] = 0;
+    }
+    if (kind == 0) {
+        if (blen == 0) {
+            free(padding_top); free(blob);
+            if (show_errors) fputs("Logo: Failed to load / convert the image source\n", stderr);
+            return 0;
+        }
+        unsigned int ow = 0, oh = 0;
+        bf_logo_result_write(start_seq, padding_top, position, pad_left, pad_right, char_width, logo_height, blob, blen, &ow, &oh);
+        bf_state_write(out_state, state_cap, ow, oh, 0);
+        free(padding_top); free(blob);
+        return 1;
+    }
+    /* kitty graphics */
+    size_t kit_len = blen;
+    unsigned char *kit_blob = (unsigned char *)malloc(kit_len ? kit_len : 1);
+    memcpy(kit_blob, blob, kit_len);
+    free(blob);
+    int compressed = 0;
+    if (bf_zlib_load()) {
+        unsigned long bound = (unsigned long)bf_compressBound((unsigned long)kit_len);
+        unsigned char *comp = (unsigned char *)malloc(bound ? bound : 1);
+        if (comp) {
+            unsigned long outlen = bound;
+            if (bf_compress2(comp, &outlen, kit_blob, (unsigned long)kit_len, 6) == 0) {
+                free(kit_blob);
+                kit_blob = comp;
+                kit_len = (size_t)outlen;
+                compressed = 1;
+            } else free(comp);
+        }
+    }
+    size_t b64len = 0;
+    char *b64 = bf_base64_encode(kit_blob, kit_len, &b64len);
+    free(kit_blob);
+    if (!b64) { free(padding_top); return 0; }
+    char *res = NULL; size_t reslen = 0;
+    FILE *m = open_memstream(&res, &reslen);
+    fprintf(m, "\033_Ga=T,f=32,s=%u,v=%u", pix_w, pix_h);
+    if (compressed) fputs(",o=z", m);
+    const char *cur = b64;
+    size_t rem = b64len;
+    int first_chunk = 1;
+    while (first_chunk || rem > 0) {
+        size_t chunk = rem > 4096 ? 4096 : rem;
+        if (first_chunk) fputc(',', m);
+        else fputs("\033_G", m);
+        fputs(chunk != rem ? "m=1" : "m=0", m);
+        fputc(';', m);
+        fwrite(cur, 1, chunk, m);
+        fputs("\033\\", m);
+        cur += chunk; rem -= chunk;
+        first_chunk = 0;
+        if (rem == 0) break;
+    }
+    fflush(m);
+    unsigned int ow = 0, oh = 0;
+    bf_logo_result_write(start_seq, padding_top, position, pad_left, pad_right, char_width, logo_height, (const unsigned char *)res, reslen, &ow, &oh);
+    bf_state_write(out_state, state_cap, ow, oh, 0);
+    fclose(m); free(res); free(padding_top); free(b64);
+    return 1;
+}
+
+static void *bf_chafa_handle = NULL;
+static ChafaSymbolMap *(*bf_chafa_symbol_map_new)(void);
+static int (*bf_chafa_symbol_map_apply_selectors)(ChafaSymbolMap *, const char *, BfGError **);
+static ChafaCanvasConfig *(*bf_chafa_canvas_config_new)(void);
+static void (*bf_chafa_canvas_config_set_geometry)(ChafaCanvasConfig *, gint, gint);
+static void (*bf_chafa_canvas_config_set_symbol_map)(ChafaCanvasConfig *, const ChafaSymbolMap *);
+static void (*bf_chafa_canvas_config_set_fg_only_enabled)(ChafaCanvasConfig *, int);
+static void (*bf_chafa_canvas_config_set_canvas_mode)(ChafaCanvasConfig *, int);
+static void (*bf_chafa_canvas_config_set_color_space)(ChafaCanvasConfig *, int);
+static void (*bf_chafa_canvas_config_set_dither_mode)(ChafaCanvasConfig *, int);
+static ChafaCanvas *(*bf_chafa_canvas_new)(const ChafaCanvasConfig *);
+static void (*bf_chafa_canvas_draw_all_pixels)(ChafaCanvas *, int, const guint8 *, int, int, int);
+static BfGString *(*bf_chafa_canvas_print)(ChafaCanvas *, ChafaTermInfo *);
+static void (*bf_chafa_canvas_unref)(ChafaCanvas *);
+static void (*bf_chafa_canvas_config_unref)(ChafaCanvasConfig *);
+static void (*bf_chafa_symbol_map_unref)(ChafaSymbolMap *);
+static void (*bf_g_error_free)(BfGError *);
+static char *(*bf_g_string_free)(BfGString *, int);
+static char *bf_chafa_payload = NULL;
+static size_t bf_chafa_payload_len = 0;
+
+static int bf_chafa_load(void) {
+    if (bf_chafa_handle) return 1;
+    bf_chafa_handle = dlopen("libchafa.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!bf_chafa_handle) bf_chafa_handle = dlopen("libchafa.so.0", RTLD_LAZY | RTLD_LOCAL);
+    if (!bf_chafa_handle) return 0;
+    #define BF_CSYM(var, name) do { *(void **)(&var) = dlsym(bf_chafa_handle, name); if (!var) return 0; } while (0)
+    BF_CSYM(bf_chafa_symbol_map_new, "chafa_symbol_map_new");
+    BF_CSYM(bf_chafa_symbol_map_apply_selectors, "chafa_symbol_map_apply_selectors");
+    BF_CSYM(bf_chafa_canvas_config_new, "chafa_canvas_config_new");
+    BF_CSYM(bf_chafa_canvas_config_set_geometry, "chafa_canvas_config_set_geometry");
+    BF_CSYM(bf_chafa_canvas_config_set_symbol_map, "chafa_canvas_config_set_symbol_map");
+    BF_CSYM(bf_chafa_canvas_config_set_fg_only_enabled, "chafa_canvas_config_set_fg_only_enabled");
+    BF_CSYM(bf_chafa_canvas_config_set_canvas_mode, "chafa_canvas_config_set_canvas_mode");
+    BF_CSYM(bf_chafa_canvas_config_set_color_space, "chafa_canvas_config_set_color_space");
+    BF_CSYM(bf_chafa_canvas_config_set_dither_mode, "chafa_canvas_config_set_dither_mode");
+    BF_CSYM(bf_chafa_canvas_new, "chafa_canvas_new");
+    BF_CSYM(bf_chafa_canvas_draw_all_pixels, "chafa_canvas_draw_all_pixels");
+    BF_CSYM(bf_chafa_canvas_print, "chafa_canvas_print");
+    BF_CSYM(bf_chafa_canvas_unref, "chafa_canvas_unref");
+    BF_CSYM(bf_chafa_canvas_config_unref, "chafa_canvas_config_unref");
+    BF_CSYM(bf_chafa_symbol_map_unref, "chafa_symbol_map_unref");
+    #undef BF_CSYM
+    void *glib = dlopen("libglib-2.0.so.0", RTLD_LAZY | RTLD_LOCAL);
+    if (!glib) glib = dlopen("libglib-2.0.so", RTLD_LAZY | RTLD_LOCAL);
+    if (glib) {
+        *(void **)(&bf_g_error_free) = dlsym(glib, "g_error_free");
+        *(void **)(&bf_g_string_free) = dlsym(glib, "g_string_free");
+    }
+    return 1;
+}
+
+/* chafa renderer; payload stored internally, copy via bf_logo_payload_len/copy */
+int bf_logo_chafa_render(const char *source, unsigned int width_chars, unsigned int height_chars,
+        int position, unsigned int pad_left, unsigned int pad_right, unsigned int pad_top,
+        int show_errors, int fg_only, const char *symbols, long canvas_mode, long color_space, long dither_mode,
+        char *out_state, unsigned long state_cap) {
+    (void)pad_top;
+    if (out_state && state_cap) out_state[0] = 0;
+    if (bf_chafa_payload) { free(bf_chafa_payload); bf_chafa_payload = NULL; bf_chafa_payload_len = 0; }
+    double char_w = 0.0, char_h = 0.0;
+    if (!bf_logo_get_char_dims(&char_w, &char_h)) {
+        if (show_errors) fputs("Logo: getCharacterPixelDimensions() failed\n", stderr);
+        return 0;
+    }
+    unsigned int pix_w = (unsigned int)ceil((double)width_chars * char_w);
+    unsigned int pix_h = (unsigned int)ceil((double)height_chars * char_h);
+    char real_src[PATH_MAX];
+    if (!realpath(source, real_src)) {
+        if (show_errors) fputs("Logo: Querying realpath of the image source failed\n", stderr);
+        return 0;
+    }
+    unsigned char *blob = NULL; size_t blen = 0;
+    int enc = bf_magick_encode(source, "RGBA", 5, &pix_w, &pix_h, &blob, &blen);
+    if (enc != 0) {
+        if (show_errors) fprintf(stderr, "Logo: %s\n", enc == 1 ? "Image Magick library not found" : "Failed to load / convert the image source");
+        if (blob) free(blob);
+        return 0;
+    }
+    if (blen != (size_t)pix_w * pix_h * 4) {
+        free(blob);
+        if (show_errors) fputs("Logo: Image Magick did not return an RGBA8 buffer\n", stderr);
+        return 0;
+    }
+    unsigned int char_width = (unsigned int)ceil((double)pix_w / char_w);
+    unsigned int char_height = (unsigned int)ceil((double)pix_h / char_h);
+    position = bf_logo_resolve_auto_pos(position, char_width, pad_left, pad_right);
+    if (!bf_chafa_load()) {
+        free(blob);
+        if (show_errors) fputs("Logo: Chafa library not found\n", stderr);
+        return 0;
+    }
+    ChafaSymbolMap *symbol_map = bf_chafa_symbol_map_new();
+    BfGError *error = NULL;
+    if (!bf_chafa_symbol_map_apply_selectors(symbol_map, symbols, &error)) {
+        if (error && error->message) fputs(error->message, stderr);
+    }
+    ChafaCanvasConfig *cfg = bf_chafa_canvas_config_new();
+    bf_chafa_canvas_config_set_geometry(cfg, (int)char_width, (int)char_height);
+    bf_chafa_canvas_config_set_symbol_map(cfg, symbol_map);
+    if (fg_only) bf_chafa_canvas_config_set_fg_only_enabled(cfg, 1);
+    if (canvas_mode >= 0 && canvas_mode < BF_CHAFA_CANVAS_MODE_MAX) bf_chafa_canvas_config_set_canvas_mode(cfg, (int)canvas_mode);
+    if (color_space >= 0 && color_space < BF_CHAFA_COLOR_SPACE_MAX) bf_chafa_canvas_config_set_color_space(cfg, (int)color_space);
+    if (dither_mode >= 0 && dither_mode < BF_CHAFA_DITHER_MODE_MAX) bf_chafa_canvas_config_set_dither_mode(cfg, (int)dither_mode);
+    ChafaCanvas *canvas = bf_chafa_canvas_new(cfg);
+    bf_chafa_canvas_draw_all_pixels(canvas, BF_CHAFA_PIXEL_RGBA8_UNASSOCIATED, blob, (int)pix_w, (int)pix_h, (int)pix_w * 4);
+    BfGString *str = bf_chafa_canvas_print(canvas, NULL);
+    if (str && str->str) {
+        bf_chafa_payload_len = (size_t)str->len;
+        bf_chafa_payload = (char *)malloc(bf_chafa_payload_len + 1);
+        memcpy(bf_chafa_payload, str->str, bf_chafa_payload_len);
+        bf_chafa_payload[bf_chafa_payload_len] = 0;
+    }
+    if (str && bf_g_string_free) bf_g_string_free(str, 1);
+    if (error && bf_g_error_free) bf_g_error_free(error);
+    bf_chafa_canvas_unref(canvas);
+    bf_chafa_canvas_config_unref(cfg);
+    bf_chafa_symbol_map_unref(symbol_map);
+    free(blob);
+    if (!bf_chafa_payload) return 0;
+    if (out_state && state_cap) snprintf(out_state, state_cap, "%d", position);
+    return 1;
+}
+
+long long bf_logo_payload_len(void) { return (long long)bf_chafa_payload_len; }
+int bf_logo_payload_copy(long long offset, char *out, unsigned long cap) {
+    if (!out || cap == 0 || !bf_chafa_payload || offset < 0 || (size_t)offset >= bf_chafa_payload_len) return 0;
+    size_t n = bf_chafa_payload_len - (size_t)offset;
+    if (n > cap) n = cap;
+    memcpy(out, bf_chafa_payload + offset, n);
+    out[n] = 0;
+    return (int)n;
+}
+
+/* ---- display width using fastfetch's widecharwidth table ---- */
+#include "widechar_width.inc"
+static int bf_mk_wcwidth(uint32_t wc) {
+    int width = widechar_wcwidth(wc);
+    switch (width) {
+        case widechar_ambiguous:
+        case widechar_private_use:
+            return 1;
+        case widechar_widened_in_9:
+            return 2;
+        case widechar_nonprint:
+        case widechar_combining:
+        case widechar_unassigned:
+        case widechar_non_character:
+            return 0;
+        default:
+            return width;
+    }
+}
+long long bf_display_width(const char *s, unsigned long len) {
+    if (!s || len == 0) return 0;
+    long long result = 0;
+    const unsigned char *p = (const unsigned char *)s;
+    unsigned long rem = len;
+    while (rem > 0 && *p) {
+        unsigned char first = *p;
+        if (first < 0x80) { result += 1; p += 1; rem -= 1; continue; }
+        unsigned bytes;
+        if ((first & 0xE0) == 0xC0) bytes = 2;
+        else if ((first & 0xF0) == 0xE0) bytes = 3;
+        else if ((first & 0xF8) == 0xF0) bytes = 4;
+        else { result += 1; p += 1; rem -= 1; continue; }
+        if (rem < bytes) { result += 1; p += 1; rem -= 1; continue; }
+        int ok = 1;
+        for (unsigned i = 1; i < bytes; i++) {
+            if ((p[i] & 0xC0) != 0x80) { ok = 0; break; }
+        }
+        if (!ok) { result += 1; p += 1; rem -= 1; continue; }
+        uint32_t ucs = (uint32_t)(first & ((1U << (8 - bytes)) - 1));
+        for (unsigned i = 1; i < bytes; i++) ucs = (ucs << 6) | (uint32_t)(p[i] & 0x3F);
+        int w = bf_mk_wcwidth(ucs);
+        if (w > 0) result += w;
+        p += bytes; rem -= bytes;
+    }
+    return result;
+}
+
+/* ---- command-raw stdout capture with processing timeout ---- */
+int bf_logo_command_raw(const char *cmd, char *out, unsigned long cap, int timeout_ms) {
+    if (!out || cap == 0 || !cmd) return -2;
+    out[0] = 0;
+    int fds[2];
+    if (pipe(fds) != 0) return -2;
+    pid_t pid = fork();
+    if (pid < 0) { close(fds[0]); close(fds[1]); return -2; }
+    if (pid == 0) {
+        close(fds[0]);
+        dup2(fds[1], 1);
+        close(fds[1]);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) { dup2(devnull, 2); close(devnull); }
+        const char *lang = getenv("LANG");
+        if (lang && lang[0]) {
+            int keep = (strcasecmp(lang, "C") == 0) || (strncasecmp(lang, "C.", 2) == 0) || (strncasecmp(lang, "en_US", 5) == 0);
+            if (!keep) setenv("LANG", "C.UTF-8", 1);
+        }
+        execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    close(fds[1]);
+    char *buf = (char *)malloc(4096);
+    size_t used = 0, memcap = 4096;
+    int result = 0;
+    if (!buf) { close(fds[0]); waitpid(pid, NULL, 0); return -2; }
+    for (;;) {
+        if (timeout_ms >= 0) {
+            int pr = poll(&(struct pollfd){ .fd = fds[0], .events = POLLIN }, 1, timeout_ms);
+            if (pr == 0) { result = -4; break; }
+            if (pr < 0) { result = -2; break; }
+        }
+        char tmp[4096];
+        ssize_t n = read(fds[0], tmp, sizeof(tmp));
+        if (n < 0) { result = -5; break; }
+        if (n == 0) break;
+        if (used + (size_t)n + 1 > memcap) {
+            size_t nc = memcap * 2;
+            while (nc < used + (size_t)n + 1) nc *= 2;
+            char *nb = (char *)realloc(buf, nc);
+            if (!nb) { result = -2; break; }
+            buf = nb; memcap = nc;
+        }
+        memcpy(buf + used, tmp, (size_t)n);
+        used += (size_t)n;
+    }
+    if (result == -4 || result == -2) kill(pid, SIGTERM);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    close(fds[0]);
+    if (result == 0) {
+        if (!WIFEXITED(status)) result = -2;
+        else {
+            int code = WEXITSTATUS(status);
+            if (code == 127) result = -3;
+        }
+    }
+    if (result == 0) {
+        while (used > 0) {
+            unsigned char c = (unsigned char)buf[used - 1];
+            if (c==' '||c=='\t'||c=='\n'||c=='\r'||c==0x0b||c==0x0c) used--; else break;
+        }
+        size_t n = used;
+        if (n >= cap) n = cap - 1;
+        memcpy(out, buf, n);
+        out[n] = 0;
+    }
+    free(buf);
+    return result;
+}
+
+/* ---- lossless text file read with PUA placeholders for invalid bytes ---- */
+static char *bf_text_payload = NULL;
+static size_t bf_text_payload_len = 0;
+
+static void bf_append_utf8_cp(char **buf, size_t *used, size_t *cap, uint32_t cp) {
+    if (*used + 4 + 1 > *cap) {
+        size_t nc = *cap ? *cap * 2 : 256;
+        while (nc < *used + 4 + 1) nc *= 2;
+        char *nb = (char *)realloc(*buf, nc);
+        if (!nb) return;
+        *buf = nb; *cap = nc;
+    }
+    char *p = *buf + *used;
+    if (cp <= 0x7F) { *p++ = (char)cp; }
+    else if (cp <= 0x7FF) { *p++ = (char)(0xC0 | (cp >> 6)); *p++ = (char)(0x80 | (cp & 0x3F)); }
+    else if (cp <= 0xFFFF) {
+        *p++ = (char)(0xE0 | (cp >> 12));
+        *p++ = (char)(0x80 | ((cp >> 6) & 0x3F));
+        *p++ = (char)(0x80 | (cp & 0x3F));
+    } else {
+        *p++ = (char)(0xF0 | (cp >> 18));
+        *p++ = (char)(0x80 | ((cp >> 12) & 0x3F));
+        *p++ = (char)(0x80 | ((cp >> 6) & 0x3F));
+        *p++ = (char)(0x80 | (cp & 0x3F));
+    }
+    *used = (size_t)(p - *buf);
+}
+
+/* returns 0 read fail/empty, 1 valid content, 2 placeholder-encoded content */
+int bf_logo_read_text_file(const char *path) {
+    if (bf_text_payload) { free(bf_text_payload); bf_text_payload = NULL; bf_text_payload_len = 0; }
+    unsigned char *data = NULL; size_t len = 0;
+    if (!bf_read_file_all(path, &data, &len)) return 0;
+    size_t logical = 0;
+    while (logical < len && data[logical] != 0) logical++;
+    if (logical == 0) {
+        free(data);
+        bf_text_payload = (char *)malloc(1);
+        bf_text_payload[0] = 0;
+        bf_text_payload_len = 0;
+        return 1;
+    }
+    size_t cap = logical * 3 + 16;
+    char *buf = (char *)malloc(cap);
+    if (!buf) { free(data); return 0; }
+    size_t used = 0;
+    int had_invalid = 0;
+    size_t i = 0;
+    while (i < logical) {
+        unsigned char first = data[i];
+        if (first < 0x80) {
+            buf[used++] = (char)first;
+            i++;
+            continue;
+        }
+        unsigned bytes = 0;
+        if ((first & 0xE0) == 0xC0) bytes = 2;
+        else if ((first & 0xF0) == 0xE0) bytes = 3;
+        else if ((first & 0xF8) == 0xF0) bytes = 4;
+        int valid = bytes > 0 && i + bytes <= logical;
+        if (valid) {
+            for (unsigned j = 1; j < bytes; j++) {
+                if ((data[i + j] & 0xC0) != 0x80) { valid = 0; break; }
+            }
+        }
+        if (valid) {
+            if (used + bytes + 1 > cap) {
+                cap = (used + bytes + 1) * 2;
+                char *nb = (char *)realloc(buf, cap);
+                if (!nb) { free(buf); free(data); return 0; }
+                buf = nb;
+            }
+            memcpy(buf + used, data + i, bytes);
+            used += bytes;
+            i += bytes;
+        } else {
+            had_invalid = 1;
+            uint32_t cp = 0xE000u + first;
+            bf_append_utf8_cp(&buf, &used, &cap, cp);
+            i += 1;
+        }
+    }
+    buf[used] = 0;
+    free(data);
+    bf_text_payload = buf;
+    bf_text_payload_len = used;
+    return had_invalid ? 2 : 1;
+}
+
+long long bf_logo_text_len(void) { return (long long)bf_text_payload_len; }
+int bf_logo_text_copy(long long offset, char *out, unsigned long cap) {
+    if (!out || cap == 0 || !bf_text_payload || offset < 0 || (size_t)offset >= bf_text_payload_len) return 0;
+    size_t n = bf_text_payload_len - (size_t)offset;
+    if (n > cap) n = cap;
+    memcpy(out, bf_text_payload + offset, n);
+    out[n] = 0;
+    return (int)n;
+}
+
+void bf_output_text(const char *text, unsigned long len) {
+    if (!text || len == 0) return;
+    const unsigned char *p = (const unsigned char *)text;
+    unsigned long i = 0;
+    while (i < len) {
+        unsigned char first = p[i];
+        if (first < 0x80) {
+            char c = (char)first;
+            bf_write_all(1, &c, 1);
+            i++;
+            continue;
+        }
+        unsigned bytes = 0;
+        if ((first & 0xE0) == 0xC0) bytes = 2;
+        else if ((first & 0xF0) == 0xE0) bytes = 3;
+        else if ((first & 0xF8) == 0xF0) bytes = 4;
+        if (bytes && i + bytes <= len) {
+            uint32_t cp = (uint32_t)(first & ((1U << (8 - bytes)) - 1));
+            for (unsigned j = 1; j < bytes; j++) cp = (cp << 6) | (uint32_t)(p[i + j] & 0x3F);
+            if (cp >= 0xE000u && cp <= 0xE0FFu) {
+                unsigned char raw = (unsigned char)(cp - 0xE000u);
+                bf_write_all(1, &raw, 1);
+                i += bytes;
+                continue;
+            }
+            bf_write_all(1, p + i, bytes);
+            i += bytes;
+            continue;
+        }
+        bf_write_all(1, p + i, 1);
+        i++;
+    }
+}

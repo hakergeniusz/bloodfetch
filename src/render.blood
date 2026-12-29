@@ -174,13 +174,67 @@ fn stat_line_text(stat_ms: i64, ms: f64) -> str {
     "\x1b7\x1b[1A\x1b[9999999C\x1b[${offset}D${body}\x1b8"
 }
 
-pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
+pub fn start_sequence(opts: Options) -> str {
+    let out = ""
+    if opts.color { out = "${out}\x1b[m" }
+    if opts.color && opts.hide_cursor { out = "${out}\x1b[?25l" }
+    if opts.color && opts.disable_linewrap { out = "${out}\x1b[?7l" }
+    out
+}
+
+pub fn finish_sequence(opts: Options) -> str {
+    let out = ""
+    if opts.color && opts.disable_linewrap { out = "${out}\x1b[?7h" }
+    if opts.color && opts.hide_cursor { out = "${out}\x1b[?25h" }
+    out
+}
+
+pub fn render_image_rows(rows: Vec<Row>, opts: Options, logo_w: u64, logo_h: u64, post_flags: i64) -> str needs { Gio, std.mem.Arena } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    if (post_flags & 2) != 0 {
+        for _ in 0..opts.logo_padding_right { out.push_byte('\n') }
+    };
+    if (post_flags & 1) != 0 { out.push_str("\x1b[H") };
+    let printed: u64 = 0
+    let st_idx: u64 = 0
+    if opts.show_stat && opts.stat_ms >= 0 {
+        while st_idx < opts.stat_entries.len() && opts.stat_entries[st_idx].0 == 0 {
+            out.push_str(stat_line_text(opts.stat_ms, opts.stat_entries[st_idx].1))
+            st_idx += 1
+        }
+    };
+    for row in rows {
+        if logo_w > 0 { out.push_str("\x1b[${logo_w}C") }
+        out.push_str(row_line(row, opts, logo_w))
+        out.push_byte('\n')
+        printed += 1
+        if opts.show_stat && opts.stat_ms >= 0 {
+            while st_idx < opts.stat_entries.len() && opts.stat_entries[st_idx].0 <= printed {
+                out.push_str(stat_line_text(opts.stat_ms, opts.stat_entries[st_idx].1))
+                st_idx += 1
+            }
+        }
+    };
+    if opts.logo_print_remaining && printed <= logo_h {
+        for _ in 0..(logo_h - printed + 1) { out.push_byte('\n') }
+    };
+    out.push_str(finish_sequence(opts))
+    out.to_str() ?? ""
+}
+
+pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str needs { Gio, std.mem.Arena } {
+    render_rows_core(rows, opts, logo, true)
+}
+
+pub fn render_rows_core(rows: Vec<Row>, opts: Options, logo: Option<Logo>, include_start: bool) -> str needs { Gio, std.mem.Arena } {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let logo_active = !(logo is .None || !opts.logo)
     let top_mode = logo_active && opts.logo_position == "top"
-    if opts.color && !top_mode { out.push_str("\x1b[m") }
-    if opts.color && opts.hide_cursor { out.push_str("\x1b[?25l") }
-    if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7l") }
+    if include_start {
+        if opts.color && !top_mode { out.push_str("\x1b[m") }
+        if opts.color && opts.hide_cursor { out.push_str("\x1b[?25l") }
+        if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7l") }
+    }
     if logo is .None || !opts.logo {
         if rows.len() == 0 {
             if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7h") }
@@ -218,27 +272,28 @@ pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
     let pad_top = opts.logo_padding_top
     let pad_bottom = opts.logo_padding_bottom
     let art_len = lg.lines.len()
-    let art_h = if opts.logo_height is .Some(h) {
+    let art_h = if opts.logo_height is .Some(h) && !lg.ignore_height {
         if h + 1 > art_len { h + 1 } else { art_len }
     } else { art_len }
     let right_base = if opts.logo_width is .Some(w0) { if w0 > art_w { w0 } else { art_w } } else { art_w }
-    let left_base = if opts.logo_width is .Some(w0) { if w0 > art_w + pad_left { w0 } else { art_w + pad_left } } else { art_w + pad_left }
+    let extra_pad = if lg.pad_embedded { 0 } else { pad_left }
+    let left_base = if opts.logo_width is .Some(w0) { if w0 > art_w + extra_pad { w0 } else { art_w + extra_pad } } else { art_w + extra_pad }
     let position = opts.logo_position.clone()
     if position == "top" {
         for _ in 0..pad_top { out.push_byte('\n') }
         for i in 0..art_h {
             if i < art_len {
                 if opts.color && i < lg.colored_lines.len() {
-                    out.push_str(logo_colored_line(lg, i, opts, pad_left))
+                    out.push_str(logo_colored_line(lg, i, opts, if lg.pad_embedded { 0 } else { pad_left }))
                 } else {
-                    if pad_left > 0 { out.push_str(std.text.repeat(" ", pad_left)) }
+                    if !lg.pad_embedded && pad_left > 0 { out.push_str(std.text.repeat(" ", pad_left)) }
                     out.push_str(colorize_logo_line(lg.lines[i], opts))
                 }
             };
             out.push_byte('\n')
         };
         for _ in 0..pad_bottom { out.push_byte('\n') }
-        if opts.color { out.push_str("\x1b[m") }
+        if include_start && opts.color { out.push_str("\x1b[m") }
         let printed_t: u64 = 0
         let st_t: u64 = 0
         for row in rows {
@@ -290,7 +345,7 @@ pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
                 }
             }
         };
-        if opts.color { out.push_str("\x1b[m") }
+        if opts.color && opts.logo_print_remaining { out.push_str("\x1b[m") }
         if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7h") }
         if opts.color && opts.hide_cursor { out.push_str("\x1b[?25h") }
         return out.to_str() ?? ""
@@ -307,14 +362,14 @@ pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
                 let ai = i - pad_top
                 let line = lg.lines[ai]
                 if opts.color && ai < lg.colored_lines.len() {
-                    out.push_str(logo_colored_line(lg, ai, opts, pad_left))
+                    out.push_str(logo_colored_line(lg, ai, opts, if lg.pad_embedded { 0 } else { pad_left }))
                 } else {
-                    if pad_left > 0 { out.push_str(std.text.repeat(" ", pad_left)) }
+                    if !lg.pad_embedded && pad_left > 0 { out.push_str(std.text.repeat(" ", pad_left)) }
                     out.push_str(colorize_logo_line(line, opts))
                 };
                 if i < rows.len() {
                     let lw = display_width(line)
-                    let used_w = pad_left + lw
+                    let used_w = if lg.pad_embedded { lw } else { pad_left + lw }
                     let pad = if left_base > used_w { left_base - used_w } else { 0 }
                     if pad > 0 { out.push_str(std.text.repeat(" ", pad)) }
                     if gap > 0 { out.push_str(std.text.repeat(" ", gap)) }
@@ -339,14 +394,14 @@ pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str {
             }
         }
     };
-    if opts.color { out.push_str("\x1b[m") }
+    if opts.color && opts.logo_print_remaining { out.push_str("\x1b[m") }
     if opts.color && opts.disable_linewrap { out.push_str("\x1b[?7h") }
     if opts.color && opts.hide_cursor { out.push_str("\x1b[?25h") }
     out.to_str() ?? ""
 }
 
 
-pub fn render_watch_round(rows: Vec<Row>, opts: Options, logo: Option<Logo>, first: bool) -> str {
+pub fn render_watch_round(rows: Vec<Row>, opts: Options, logo: Option<Logo>, first: bool) -> str needs { Gio, std.mem.Arena } {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let has_logo = !(logo is .None || !opts.logo)
     if !has_logo {
@@ -363,7 +418,7 @@ pub fn render_watch_round(rows: Vec<Row>, opts: Options, logo: Option<Logo>, fir
     let pad_left = opts.logo_padding_left
     let pad_top = opts.logo_padding_top
     let art_len = lg.lines.len()
-    let art_h = if opts.logo_height is .Some(h) { if h + 1 > art_len { h + 1 } else { art_len } } else { art_len }
+    let art_h = if opts.logo_height is .Some(h) && !lg.ignore_height { if h + 1 > art_len { h + 1 } else { art_len } } else { art_len }
     let left_base = if opts.logo_width is .Some(w0) { if w0 > art_w + pad_left { w0 } else { art_w + pad_left } } else { art_w + pad_left }
     let margin = left_base + gap
     if !first {

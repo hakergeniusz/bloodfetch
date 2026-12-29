@@ -459,6 +459,7 @@ pub fn apply_config_root_text(text: str, opts: Options) -> Options needs { std.m
         let lk = try { lf.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
         if lk == std.json.Kind.Null {
             if !cli_logo_explicit { o.logo = false }
+            o.logo_padding_top = 0; o.logo_padding_bottom = 0; o.logo_padding_left = 0; o.logo_padding_right = 0
         } else if lk == std.json.Kind.Str {
             let s = try { lf.as_str()? } catch { std.json.Bad { .. } => "".clone() }
             if !cli_logo_explicit { o.logo_name = s.clone(); o.logo = true }
@@ -498,6 +499,65 @@ pub fn apply_config_root_text(text: str, opts: Options) -> Options needs { std.m
                         for p0 in cfg_colors { merged.push(p0.clone()) }
                         for p1 in o.logo_colors { merged.push(p1.clone()) }
                         o.logo_colors = merged
+                    }
+                }
+            };
+            let par = try { lf.opt_bool("preserveAspectRatio")? } catch { std.json.Bad { .. } => .None }
+            if par is .Some(v) { o.logo_preserve_aspect_ratio = v };
+            let cache_opt = try { lf.opt_field("cache")? } catch { std.json.Bad { .. } => .None }
+            if cache_opt is .Some(cv0) {
+                let ck0 = try { cv0.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+                if ck0 == std.json.Kind.Bool {
+                    let bv = try { cv0.as_bool()? } catch { std.json.Bad { .. } => true }
+                    o.logo_cache = if bv { "true".clone() } else { "false".clone() }
+                } else if ck0 == std.json.Kind.Str {
+                    let sv = try { cv0.as_str()? } catch { std.json.Bad { .. } => "".clone() }
+                    if std.text.ascii_lower_str(sv) == "regen" { o.logo_cache = "regen".clone() }
+                }
+            };
+            let af = try { lf.opt_i64("animationFrame")? } catch { std.json.Bad { .. } => .None }
+            if af is .Some(v) { o.logo_animation_frame = v };
+            let spin_opt = try { lf.opt_field("spin")? } catch { std.json.Bad { .. } => .None }
+            if spin_opt is .Some(sp0) {
+                let sk = try { sp0.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+                if sk == std.json.Kind.Object {
+                    let sp_f = try { sp0.opt_f64("tilt")? } catch { std.json.Bad { .. } => .None }
+                    if sp_f is .Some(v) { o.spin_tilt = v };
+                    let sp_a = try { sp0.opt_f64("angle")? } catch { std.json.Bad { .. } => .None }
+                    if sp_a is .Some(v) { o.spin_angle = v };
+                    let speed_opt = try { sp0.opt_field("speed")? } catch { std.json.Bad { .. } => .None }
+                    if speed_opt is .Some(sv0) {
+                        let spk = try { sv0.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+                        if spk == std.json.Kind.Object {
+                            let pf = try { sv0.opt_f64("perFrame")? } catch { std.json.Bad { .. } => .None }
+                            if pf is .Some(v) { if v >= -360.0 && v <= 360.0 { o.spin_speed_per_frame = v } };
+                            let pr = try { sv0.opt_f64("perRound")? } catch { std.json.Bad { .. } => .None }
+                            if pr is .Some(v) { if v >= -3600.0 && v <= 3600.0 { o.spin_speed_per_round = v } }
+                        }
+                    }
+                }
+            };
+            let chafa_opt = try { lf.opt_field("chafa")? } catch { std.json.Bad { .. } => .None }
+            if chafa_opt is .Some(ch0) {
+                let ck = try { ch0.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+                if ck == std.json.Kind.Object {
+                    let fg = try { ch0.opt_bool("fgOnly")? } catch { std.json.Bad { .. } => .None }
+                    if fg is .Some(v) { o.chafa_fg_only = v };
+                    let sy = try { ch0.opt_str("symbols")? } catch { std.json.Bad { .. } => .None }
+                    if sy is .Some(v) { o.chafa_symbols = v.clone() };
+                    let cm = try { ch0.opt_str("canvasMode")? } catch { std.json.Bad { .. } => .None }
+                    if cm is .Some(v) {
+                        let names = ["TRUECOLOR", "INDEXED_256", "INDEXED_240", "INDEXED_16", "FGBG_BGFG", "FGBG", "INDEXED_8", "INDEXED_16_8"]
+                        let lv = std.text.ascii_lower_str(v)
+                        for idx in 0..names.len() { if lv == std.text.ascii_lower_str(names[idx]) { o.chafa_canvas_mode = .Some(idx); break } }
+                    };
+                    let cs = try { ch0.opt_str("colorSpace")? } catch { std.json.Bad { .. } => .None }
+                    if cs is .Some(v) { if std.text.ascii_lower_str(v) == "rgb" { o.chafa_color_space = .Some(0u64) } else if std.text.ascii_lower_str(v) == "din99d" { o.chafa_color_space = .Some(1u64) } };
+                    let dm = try { ch0.opt_str("ditherMode")? } catch { std.json.Bad { .. } => .None }
+                    if dm is .Some(v) {
+                        let names = ["NONE", "ORDERED", "DIFFUSION"]
+                        let lv = std.text.ascii_lower_str(v)
+                        for idx in 0..names.len() { if lv == std.text.ascii_lower_str(names[idx]) { o.chafa_dither_mode = .Some(idx); break } }
                     }
                 }
             };

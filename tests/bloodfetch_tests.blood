@@ -42,10 +42,14 @@ test "frequency formatting keeps two decimals" {
 }
 
 test "display width counts code points not bytes" {
-    assert display_width("abc") == 3
-    assert display_width("        .:^~!!^.   .::") == 22
-    assert display_width("▗▄▄▄") == 4
-    assert display_width("⠄⠄⠄") == 3
+    let w1 = provide { Gio } { provide { std.mem.Arena } { display_width("abc") } }
+    assert w1 == 3
+    let w2 = provide { Gio } { provide { std.mem.Arena } { display_width("        .:^~!!^.   .::") } }
+    assert w2 == 22
+    let w3 = provide { Gio } { provide { std.mem.Arena } { display_width("▗▄▄▄") } }
+    assert w3 == 4
+    let w4 = provide { Gio } { provide { std.mem.Arena } { display_width("⠄⠄⠄") } }
+    assert w4 == 3
 }
 
 test "json escaping matches standard escapes" {

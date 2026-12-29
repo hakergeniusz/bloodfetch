@@ -34,6 +34,19 @@ pub extern service Gio {
     fn watch_pause(ms: u32) -> i32 = "bf_watch_pause"
     fn watch_stop_requested() -> i32 = "bf_watch_stop_requested"
     fn ipv4_list(out: [u8]) -> i32 = "bf_ipv4_list"
+    fn logo_resolve_path(source: std.ffi.CStr, out: [u8]) -> i32 = "bf_logo_resolve_path"
+    fn logo_raw_print(source: std.ffi.CStr, width: u32, height: u32, position: i32, pad_left: u32, pad_right: u32, pad_top: u32, show_errors: i32, out_state: [u8]) -> i32 = "bf_logo_raw_print"
+    fn logo_image_simple(kind: i32, source: std.ffi.CStr, width: u32, height: u32, preserve_aspect: i32, position: i32, pad_left: u32, pad_right: u32, pad_top: u32, show_errors: i32, start_seq: std.ffi.CStr, out_state: [u8]) -> i32 = "bf_logo_image_simple"
+    fn logo_image_slow(kind: i32, source: std.ffi.CStr, width: u32, height: u32, position: i32, pad_left: u32, pad_right: u32, pad_top: u32, show_errors: i32, start_seq: std.ffi.CStr, out_state: [u8]) -> i32 = "bf_logo_image_slow"
+    fn logo_chafa_render(source: std.ffi.CStr, width: u32, height: u32, position: i32, pad_left: u32, pad_right: u32, pad_top: u32, show_errors: i32, fg_only: i32, symbols: std.ffi.CStr, canvas_mode: i64, color_space: i64, dither_mode: i64, out_state: [u8]) -> i32 = "bf_logo_chafa_render"
+    fn logo_payload_len() -> i64 = "bf_logo_payload_len"
+    fn logo_payload_copy(offset: i64, out: [u8]) -> i32 = "bf_logo_payload_copy"
+    fn display_width(s: std.ffi.CStr, len: u64) -> i64 = "bf_display_width"
+    fn logo_command_raw(cmd: std.ffi.CStr, out: [u8], timeout_ms: i32) -> i32 = "bf_logo_command_raw"
+    fn logo_read_text_file(path: std.ffi.CStr) -> i32 = "bf_logo_read_text_file"
+    fn logo_text_len() -> i64 = "bf_logo_text_len"
+    fn logo_text_copy(offset: i64, out: [u8]) -> i32 = "bf_logo_text_copy"
+    fn output_text(text: std.ffi.CStr, len: u64) = "bf_output_text"
 }
 
 priv fn cstr(s: str) -> std.ffi.CStr needs { std.mem.Arena } {
@@ -351,6 +364,140 @@ pub fn watch_install_handlers() needs { Gio } { Gio.watch_install_handlers() }
 pub fn watch_pause(ms: u64) -> bool needs { Gio } { Gio.watch_pause(ms.to_u32()) != 0 }
 pub fn watch_stop_requested() -> bool needs { Gio } { Gio.watch_stop_requested() != 0 }
 
+
+
+
+pub fn display_width_text(s: str) -> u64 needs { Gio, std.mem.Arena } {
+    let cs = try { std.ffi.CStr.from_str(s)? } catch { std.Malformed { .. } => return 0 }
+    let v = Gio.display_width(cs, s.len())
+    if v <= 0 { return 0 }
+    v.to_u64()
+}
+
+pub fn logo_command_raw(cmd: str, timeout_ms: i64) -> (str, i64) needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 524288u64]
+    let ccmd = try { std.ffi.CStr.from_str(cmd)? } catch { std.Malformed { .. } => return ("".clone(), -2) }
+    let rc = Gio.logo_command_raw(ccmd, buf, timeout_ms.to_i32()).to_i64()
+    if rc != 0 { return ("".clone(), rc) }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    (std.text.from_utf8_slice(buf[0..len]) ?? "", 0)
+}
+
+pub fn logo_read_text_file(path: str) -> (i32, str) needs { Gio, std.mem.Arena } {
+    let cpath = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => return (0, "".clone()) }
+    let rc = Gio.logo_read_text_file(cpath)
+    if rc <= 0 { return (0, "".clone()) }
+    let total = Gio.logo_text_len().to_u64()
+    let bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    let chunk: [u8] = [0u8; 16384u64]
+    let off: u64 = 0
+    while off < total {
+        let n = Gio.logo_text_copy(off.to_i64(), chunk)
+        if n <= 0 { break };
+        let nu = n.to_u64()
+        let i: u64 = 0
+        while i < nu { bytes.push_byte(chunk[i]); i += 1 };
+        off += nu
+    };
+    (rc, bytes.to_str() ?? "")
+}
+
+pub fn write_lossless_text(text: str) needs { Gio, std.mem.Arena } {
+    let ct = try { std.ffi.CStr.from_str(text)? } catch { std.Malformed { .. } => return }
+    Gio.output_text(ct, text.len())
+}
+
+pub fn logo_resolve_path(source: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 4096u64]
+    let csrc = try { std.ffi.CStr.from_str(source)? } catch { std.Malformed { .. } => return "" }
+    if Gio.logo_resolve_path(csrc, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn logo_raw_print(source: str, width: u64, height: u64, position: i64, pad_left: u64, pad_right: u64, pad_top: u64, show_errors: bool) -> (bool, u64, u64, i64) needs { Gio, std.mem.Arena } {
+    let buf = "".clone()
+    let csrc = try { std.ffi.CStr.from_str(source)? } catch { std.Malformed { .. } => return (false, 0, 0, 0) }
+    let out: [u8] = [0u8; 64u64]
+    let ok = Gio.logo_raw_print(csrc, width.to_u32(), height.to_u32(), position.to_i32(), pad_left.to_u32(), pad_right.to_u32(), pad_top.to_u32(), if show_errors { 1 } else { 0 }, out)
+    if ok == 0 { return (false, 0, 0, 0) }
+    let len: u64 = 0
+    while len < out.len() && out[len] != 0 { len += 1 }
+    buf = std.text.from_utf8_slice(out[0..len]) ?? ""
+    let parts = whitespace_tokens(buf)
+    if parts.len() < 3 { return (true, 0, 0, 0) }
+    let w = try { std.num.parse_u64(parts[0])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    let h = try { std.num.parse_u64(parts[1])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    let fl = try { std.num.parse_i64(parts[2])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    (true, w, h, fl)
+}
+
+priv fn logo_image_simple(kind: i64, source: str, width: u64, height: u64, preserve: bool, position: i64, pad_left: u64, pad_right: u64, pad_top: u64, show_errors: bool, start_seq: str) -> (bool, u64, u64, i64) needs { Gio, std.mem.Arena } {
+    let buf = "".clone()
+    let csrc = try { std.ffi.CStr.from_str(source)? } catch { std.Malformed { .. } => return (false, 0, 0, 0) }
+    let cstart = try { std.ffi.CStr.from_str(start_seq)? } catch { std.Malformed { .. } => c"" }
+    let out: [u8] = [0u8; 64u64]
+    let ok = Gio.logo_image_simple(kind.to_i32(), csrc, width.to_u32(), height.to_u32(), if preserve { 1 } else { 0 }, position.to_i32(), pad_left.to_u32(), pad_right.to_u32(), pad_top.to_u32(), if show_errors { 1 } else { 0 }, cstart, out)
+    let len: u64 = 0
+    while len < out.len() && out[len] != 0 { len += 1 }
+    buf = std.text.from_utf8_slice(out[0..len]) ?? ""
+    let parts = whitespace_tokens(buf)
+    let w = if parts.len() >= 2 { try { std.num.parse_u64(parts[0])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 } } else { 0 }
+    let h = if parts.len() >= 2 { try { std.num.parse_u64(parts[1])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 } } else { 0 }
+    let fl = if parts.len() >= 3 { try { std.num.parse_i64(parts[2])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 } } else { 0 }
+    (ok != 0, w, h, fl)
+}
+
+
+
+pub fn logo_image_slow(kind: i64, source: str, width: u64, height: u64, position: i64, pad_left: u64, pad_right: u64, pad_top: u64, show_errors: bool, start_seq: str) -> (bool, u64, u64) needs { Gio, std.mem.Arena } {
+    let buf = "".clone()
+    let csrc = try { std.ffi.CStr.from_str(source)? } catch { std.Malformed { .. } => return (false, 0, 0) }
+    let cstart = try { std.ffi.CStr.from_str(start_seq)? } catch { std.Malformed { .. } => c"" }
+    let out: [u8] = [0u8; 64u64]
+    let ok = Gio.logo_image_slow(kind.to_i32(), csrc, width.to_u32(), height.to_u32(), position.to_i32(), pad_left.to_u32(), pad_right.to_u32(), pad_top.to_u32(), if show_errors { 1 } else { 0 }, cstart, out)
+    if ok == 0 { return (false, 0, 0) }
+    let len: u64 = 0
+    while len < out.len() && out[len] != 0 { len += 1 }
+    buf = std.text.from_utf8_slice(out[0..len]) ?? ""
+    let parts = whitespace_tokens(buf)
+    if parts.len() < 2 { return (true, 0, 0) }
+    let w = try { std.num.parse_u64(parts[0])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    let h = try { std.num.parse_u64(parts[1])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    (true, w, h)
+}
+
+priv fn logo_chafa_render(source: str, width: u64, height: u64, position: i64, pad_left: u64, pad_right: u64, pad_top: u64, show_errors: bool, fg_only: bool, symbols: str, canvas_mode: Option<u64>, color_space: Option<u64>, dither_mode: Option<u64>) -> (bool, str, i64) needs { Gio, std.mem.Arena } {
+    let csrc = try { std.ffi.CStr.from_str(source)? } catch { std.Malformed { .. } => return (false, "".clone(), 0) }
+    let csym = try { std.ffi.CStr.from_str(symbols)? } catch { std.Malformed { .. } => c"" }
+    let out: [u8] = [0u8; 64u64]
+    let cm = if canvas_mode is .Some(v) { v.to_i64() } else { -1 }
+    let cs = if color_space is .Some(v) { v.to_i64() } else { -1 }
+    let dm = if dither_mode is .Some(v) { v.to_i64() } else { -1 }
+    let ok = Gio.logo_chafa_render(csrc, width.to_u32(), height.to_u32(), position.to_i32(), pad_left.to_u32(), pad_right.to_u32(), pad_top.to_u32(), if show_errors { 1 } else { 0 }, if fg_only { 1 } else { 0 }, csym, cm, cs, dm, out)
+    if ok == 0 { return (false, "".clone(), 0) }
+    let slen: u64 = 0
+    while slen < out.len() && out[slen] != 0 { slen += 1 }
+    let state_s = std.text.from_utf8_slice(out[0..slen]) ?? ""
+    let parts = whitespace_tokens(state_s)
+    let resolved_pos: i64 = if parts.len() > 0 { try { std.num.parse_i64(parts[0])? } catch { std.Malformed { .. } => 3, std.Overflow { .. } => 3 } } else { 3 }
+    let total = Gio.logo_payload_len().to_u64()
+    let bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    let chunk: [u8] = [0u8; 16384u64]
+    let off: u64 = 0
+    while off < total {
+        let n = Gio.logo_payload_copy(off.to_i64(), chunk)
+        if n <= 0 { break };
+        let nu = n.to_u64()
+        let i: u64 = 0
+        while i < nu { bytes.push_byte(chunk[i]); i += 1 };
+        off += nu
+    };
+    let payload = bytes.to_str() ?? ""
+    (true, payload, resolved_pos)
+}
 
 pub fn ipv4_list() -> str needs { Gio, std.mem.Arena } {
     let buf: [u8] = [0u8; 65536u64]
