@@ -643,3 +643,23 @@ int bf_mutter_mode(char *out, unsigned long cap) {
     p_unref(reply);
     return ok;
 }
+#include <dirent.h>
+int bf_readdir_csv(const char *path, char *out, unsigned long cap) {
+    if (!path || !out || cap == 0) return 0;
+    DIR *d = opendir(path);
+    if (!d) return 0;
+    size_t used = 0;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        const char *name = ent->d_name;
+        if (name[0] == '.') continue;
+        size_t len = strlen(name);
+        if (used + len + 2 >= cap) break;
+        if (used > 0) out[used++] = ',';
+        memcpy(out + used, name, len);
+        used += len;
+    }
+    closedir(d);
+    out[used] = 0;
+    return 1;
+}

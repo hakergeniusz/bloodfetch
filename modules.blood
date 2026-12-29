@@ -56,6 +56,7 @@ fn module_display_key(name: str) -> str {
     if lower == "mouse" { return "Mouse" }
     if lower == "physicalmemory" { return "Physical Memory" }
     if lower == "physicaldisk" { return "Physical Disk" }
+    if lower == "btrfs" { return "BTRFS" }
     if lower == "terminaltheme" { return "Terminal Theme" }
     if lower == "media" { return "Media" }
     if lower == "player" { return "Player" }
@@ -749,6 +750,23 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
             if d.vendor.len() > 0 { val = "${val} (${d.vendor})" }
             let args: Vec<(str, str)> = [("size", format_size(d.size)), ("max-speed", "${d.max_speed}"), ("running-speed", "${d.running_speed}"), ("type", d.kind.clone()), ("form-factor", d.form_factor.clone()), ("locator", d.locator.clone()), ("vendor", d.vendor.clone()), ("serial", d.serial.clone()), ("part-number", d.part_number.clone()), ("is-ecc-enabled", if d.ecc { "true" } else { "false" }), ("is-installed", "true")]
             rows.push(Row.value(key, formatted_or(val, "physicalmemory", opts, args)))
+        };
+        return rows
+    };
+    if lower == "btrfs" {
+        let vols = detect_btrfs()
+        let rows: Vec<Row> = Vec.new()
+        for v in vols {
+            let key = if v.name.len() > 0 { "BTRFS (${v.name})" } else { "BTRFS".clone() }
+            let used: u64 = 0
+            let alloc: u64 = 0
+            for a in v.allocs {
+                used += a.used * a.copies
+                alloc += a.total * a.copies
+            };
+            let val = "${format_size(used)} / ${format_size(v.total_size)} (${format_percent(used, v.total_size)}, ${format_percent(alloc, v.total_size)} allocated)"
+            let args: Vec<(str, str)> = [("name", v.name.clone()), ("uuid", v.uuid.clone()), ("devices", v.devices.clone()), ("features", v.features.clone()), ("used", format_size(used)), ("allocated", format_size(alloc)), ("total", format_size(v.total_size)), ("used-percentage", format_percent(used, v.total_size)), ("allocated-percentage", format_percent(alloc, v.total_size)), ("node-size", format_size(v.node_size)), ("sector-size", format_size(v.sector_size))]
+            rows.push(Row.value(key, formatted_or(val, "btrfs", opts, args)))
         };
         return rows
     };
@@ -1447,6 +1465,38 @@ pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sy
     if lower == "camera" { return JsonOutcome.Error("Failed to open /dev/videoN") };
     if lower == "logo" { return JsonOutcome.Error("Only 'builtin' and 'small' logo types are supported") };
     if lower == "zpool" { return JsonOutcome.Error("dlopen(libzfs.so) failed") };
+    if lower == "btrfs" {
+        let vols = detect_btrfs()
+        let arr = json_arr()
+        for v in vols {
+            let obj = json_obj()
+            obj = obj.add_str("name", v.name.clone())
+            obj = obj.add_str("uuid", v.uuid.clone())
+            obj = obj.add_str("devices", v.devices.clone())
+            obj = obj.add_str("features", v.features.clone())
+            obj = obj.add_u64("generation", v.generation)
+            obj = obj.add_u64("nodeSize", v.node_size)
+            obj = obj.add_u64("sectorSize", v.sector_size)
+            obj = obj.add_u64("totalSize", v.total_size)
+            let rsv = json_obj()
+            rsv = rsv.add_u64("used", v.rsv_used)
+            rsv = rsv.add_u64("total", v.rsv_total)
+            obj = obj.add_arr("globalReservation", rsv)
+            let aarr = json_arr()
+            for a in v.allocs {
+                let ao = json_obj()
+                ao = ao.add_str("type", a.type_.clone())
+                ao = ao.add_str("profile", a.profile.clone())
+                ao = ao.add_u64("copies", a.copies)
+                ao = ao.add_u64("used", a.used)
+                ao = ao.add_u64("total", a.total)
+                aarr = aarr.add_value(ao)
+            };
+            obj = obj.add_arr("allocation", aarr)
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
     if lower == "custom" { return json_outcome(Json.Str("")) };
     JsonOutcome.Error("Unsupported module: ${name}")
 }

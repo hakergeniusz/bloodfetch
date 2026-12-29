@@ -13,6 +13,7 @@ pub extern service Gio {
     fn logo_lookup(name: std.ffi.CStr, out: [u8]) -> i32 = "bf_logo_lookup"
     fn drm_current(out: [u8]) -> i32 = "bf_drm_current"
     fn dconf_lookup(key: std.ffi.CStr, out: [u8]) -> i32 = "bf_dconf_lookup"
+    fn readdir_csv(path: std.ffi.CStr, out: [u8]) -> i32 = "bf_readdir_csv"
     fn mutter_mode(out: [u8]) -> i32 = "bf_mutter_mode"
 }
 
@@ -179,4 +180,13 @@ pub fn mutter_mode() -> (u64, u64, u64) needs { Gio, std.mem.Arena } {
     let h = try { std.num.parse_u64(parts[1])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
     let mhz = try { std.num.parse_u64(parts[2])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
     (w, h, mhz)
+}
+
+pub fn readdir_csv(path: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 16384u64]
+    let cpath = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => return "" }
+    if Gio.readdir_csv(cpath, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
 }

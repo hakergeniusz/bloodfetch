@@ -719,3 +719,82 @@ pub fn detect_physical_disks() -> Vec<PhysicalDiskData> needs { std.sys.Fs, Nati
     };
     out
 }
+
+pub struct BtrfsAlloc {
+    pub type_: str
+    pub profile: str
+    pub copies: u64
+    pub used: u64
+    pub total: u64
+}
+
+pub struct BtrfsVolume {
+    pub name: str
+    pub uuid: str
+    pub devices: str
+    pub features: str
+    pub generation: u64
+    pub node_size: u64
+    pub sector_size: u64
+    pub total_size: u64
+    pub rsv_used: u64
+    pub rsv_total: u64
+    pub allocs: Vec<BtrfsAlloc>
+}
+
+fn btrfs_allocation(root: str, kind: str) -> BtrfsAlloc needs { std.sys.Fs, Gio, std.mem.Arena } {
+    let dir = "${root}/allocation/${kind}"
+    let profiles: [str] = ["single", "dup", "raid0", "raid1", "raid10", "raid1c3", "raid1c4", "raid5", "raid6"]
+    let copies_table: [u64] = [1, 2, 1, 2, 2, 3, 4, 1, 1]
+    let profile: str = "unknown".clone()
+    let copies: u64 = 1
+    let names = readdir_csv(dir)
+    for t in whitespace_tokens(names.replace(",", " ")) {
+        for i in 0..profiles.len() {
+            if t == profiles[i] && profile == "unknown" {
+                profile = profiles[i].clone()
+                copies = copies_table[i]
+            }
+        }
+    };
+    BtrfsAlloc {
+        type_: kind.clone(),
+        profile,
+        copies,
+        total: parse_u64_extra(read_optional("${dir}/total_bytes").trim().clone()),
+        used: parse_u64_extra(read_optional("${dir}/bytes_used").trim().clone()),
+    }
+}
+
+pub fn detect_btrfs() -> Vec<BtrfsVolume> needs { std.sys.Fs, Gio, std.mem.Arena } {
+    let out: Vec<BtrfsVolume> = Vec.new()
+    let entries = try { std.sys.Fs.list("/sys/fs/btrfs")? } catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        if e.name.starts_with(".") || e.name.len() != 36 { continue }
+        let root = "/sys/fs/btrfs/${e.name}"
+        if !(try { std.sys.Fs.exists("${root}/allocation")? } catch { std.sys.IoError { .. } => false }) { continue }
+        let devices = readdir_csv("${root}/devices")
+        let total_size: u64 = 0
+        for dev in whitespace_tokens(devices.replace(",", " ")) {
+            let sz = parse_u64_extra(read_optional("${root}/devices/${dev}/size").trim().clone())
+            total_size += sz * 512
+        };
+        let name = read_optional("${root}/label").trim().clone()
+        let features = readdir_csv("${root}/features")
+        let allocs: Vec<BtrfsAlloc> = Vec.new()
+        allocs.push(btrfs_allocation(root.clone(), "data".clone()))
+        allocs.push(btrfs_allocation(root.clone(), "metadata".clone()))
+        allocs.push(btrfs_allocation(root.clone(), "system".clone()))
+        out.push(BtrfsVolume {
+            name, uuid: e.name.clone(), devices, features,
+            generation: parse_u64_extra(read_optional("${root}/generation").trim().clone()),
+            node_size: parse_u64_extra(read_optional("${root}/nodesize").trim().clone()),
+            sector_size: parse_u64_extra(read_optional("${root}/sectorsize").trim().clone()),
+            total_size,
+            rsv_used: parse_u64_extra(read_optional("${root}/allocation/global_rsv_reserved").trim().clone()),
+            rsv_total: parse_u64_extra(read_optional("${root}/allocation/global_rsv_size").trim().clone()),
+            allocs,
+        })
+    };
+    out
+}

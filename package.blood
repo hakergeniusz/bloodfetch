@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     entry: "bloodfetch.main"
     ffi: Ffi {
-        symbols: ["statvfs", "getuid", "getpagesize", "readlink", "uname", "bf_settings_get_string", "bf_settings_get_int", "bf_dbus_property_string", "bf_gdbus_call_text", "bf_format_local_time", "bf_cpu_identify", "bf_statx_btime_ms", "bf_terminal_size", "bf_realpath", "bf_logo_lookup", "bf_drm_current", "bf_dconf_lookup", "bf_mutter_mode"],
+        symbols: ["statvfs", "getuid", "getpagesize", "readlink", "uname", "bf_settings_get_string", "bf_settings_get_int", "bf_dbus_property_string", "bf_gdbus_call_text", "bf_format_local_time", "bf_cpu_identify", "bf_statx_btime_ms", "bf_terminal_size", "bf_realpath", "bf_logo_lookup", "bf_drm_current", "bf_dconf_lookup", "bf_readdir_csv", "bf_mutter_mode"],
         linux: Link {
             c_sources: ["gio_shim.c"],
             c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra", "-I/usr/include/libdrm"],
