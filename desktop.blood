@@ -134,7 +134,7 @@ fn scan_ds_processes(mut ds: DsData) needs { std.sys.Fs, Native, std.mem.Arena }
 pub fn detect_ds() -> DsData needs { std.sys.Fs, std.sys.Env, Native, std.mem.Arena } {
     let protocol = if wayland_reachable() { "Wayland" } else { protocol_from_env() }
     let ds = DsData { wm_process_name: "", wm_pretty_name: "", wm_protocol_name: protocol, de_process_name: "", de_pretty_name: "" }
-    if std.text.ascii_lower_str(ds.wm_protocol_name) == "tty" { return ds }
+    if ds.wm_protocol_name.len() == 0 || std.text.ascii_lower_str(ds.wm_protocol_name) == "tty" { return ds }
     let env_token = ds_env_token()
     if env_token.len() > 0 {
         let lower = std.text.ascii_lower_str(env_token)
@@ -507,12 +507,14 @@ fn detect_displays_sysfs() -> Vec<DisplayData> needs { std.sys.Fs, std.mem.Arena
         let edid_opt = read_edid_connector(connector)
         let edid = if edid_opt is .Some(val) { val } else { Edid { width, height, refresh: 0.0, preferred_refresh: 0.0, name: connector.clone(), physical_w: 0, physical_h: 0, bdp_w: 0, bdp_h: 0, serial: "", year: 0, week: 0, hdr: false } }
         let built_in = connector.contains("eDP") || connector.contains("LVDS")
+        let phys_w = if edid.physical_w > 0 { edid.physical_w } else { edid.bdp_w }
+        let phys_h = if edid.physical_h > 0 { edid.physical_h } else { edid.bdp_h }
         out.push(DisplayData {
-            id: generate_display_id(connector), name: edid.name, primary: true,
-            width, height, refresh: 0.0, refresh_text: "", dpi: 96,
+            id: 0, name: edid.name, primary: false,
+            width, height, refresh: 0.0, refresh_text: "".clone(), dpi: 96,
             preferred_width: edid.width, preferred_height: edid.height,
             preferred_refresh: edid.preferred_refresh, preferred_refresh_text: format_float(edid.preferred_refresh),
-            physical_width: edid.bdp_w, physical_height: edid.bdp_h, rotation: 0, bit_depth: 0,
+            physical_width: phys_w, physical_height: phys_h, rotation: 0, bit_depth: 0,
             hdr_status: if edid.hdr { "Supported" } else { "Unsupported" },
             display_type: if built_in { "Built-in" } else { "External" },
             manufacture_year: edid.year, manufacture_week: edid.week, serial: edid.serial,
@@ -702,12 +704,14 @@ pub fn prepare_desktop() -> DesktopCache needs { Gio, std.sys.Host, std.sys.Env,
     let ds = detect_ds()
     let de = detect_de(ds)
     let wm = detect_wm(ds)
-    let is_tty = std.text.ascii_lower_str(ds.wm_protocol_name) == "tty"
-    let theme = if is_tty { "" } else { gtk_theme() }
-    let icons = if is_tty { "" } else { gtk_icons() }
+    let proto_lower = std.text.ascii_lower_str(ds.wm_protocol_name)
+    let is_tty = proto_lower == "tty"
+    let is_headless = proto_lower.len() == 0
+    let theme = if is_tty || is_headless { "" } else { gtk_theme() }
+    let icons = if is_tty || is_headless { "" } else { gtk_icons() }
     let font_raw = if is_tty { "" } else { gtk_font() }
     let cursor_theme = if is_tty { "" } else { gtk_cursor_theme() }
-    let cursor_size: i32 = if is_tty { 0 } else { gtk_cursor_size() }
+    let cursor_size: i32 = if is_tty || is_headless { 0 } else { gtk_cursor_size() }
     let dummy_theme = theme.clone()
     let _ = dummy_theme
     let wm_theme: str = if wm.pretty_name == "Mutter" {

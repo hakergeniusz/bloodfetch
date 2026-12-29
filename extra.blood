@@ -487,7 +487,10 @@ pub fn detect_powerprofile() -> Option<PowerProfileData> needs { std.sys.Fs } {
     .None
 }
 
-pub fn detect_wallpaper() -> Option<str> needs { Gio, std.mem.Arena } {
+pub fn detect_wallpaper() -> Option<str> needs { Gio, std.mem.Arena, std.sys.Fs, std.sys.Env, Native } {
+    let ds = detect_ds()
+    let de = ds.de_pretty_name
+    if !(de == "GNOME" || de == "GNOME Classic" || de == "Unity" || de == "Budgie" || de == "Cinnamon" || de == "MATE") { return .None }
     let uri = gsettings_string("org.gnome.desktop.background", "picture-uri")
     if uri.len() == 0 { return .None }
     if uri.starts_with("file://") {

@@ -735,7 +735,10 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         };
         return rows
     };
-    if lower == "terminaltheme" || lower == "media" || lower == "player" || lower == "gamepad" || lower == "npu" || lower == "camera" || lower == "logo" || lower == "zpool" || lower == "custom" {
+    if lower == "custom" {
+        return [Row.raw("")]
+    };
+    if lower == "terminaltheme" || lower == "media" || lower == "player" || lower == "gamepad" || lower == "npu" || lower == "camera" || lower == "logo" || lower == "zpool" {
         return []
     };
     if lower == "version" {
@@ -889,7 +892,7 @@ pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sy
             let output = json_obj()
             output = output.add_u64("width", d.width)
             output = output.add_u64("height", d.height)
-            output = output.add_raw("refreshRate", d.refresh_text)
+            output = output.add_raw("refreshRate", if d.refresh > 0.0 { d.refresh_text.clone() } else { "0.0".clone() })
             output = output.add("drrStatus", Json.Null)
             output = output.add_u64("dpi", d.dpi)
             obj = obj.add_arr("output", output)
@@ -945,6 +948,7 @@ pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sy
         return json_outcome(obj)
     };
     if lower == "wmtheme" {
+        if cache.wm.pretty_name.len() == 0 { return JsonOutcome.Error("WM Theme needs successful WM detection") }
         if cache.wm_theme.len() == 0 { return JsonOutcome.Error("Couldn't find WM theme in DConf or GSettings") }
         return json_outcome(Json.Str(cache.wm_theme.clone()))
     };
