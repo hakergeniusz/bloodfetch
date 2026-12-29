@@ -51,6 +51,7 @@ fn module_display_key(name: str) -> str {
     if lower == "loadavg" { return "Load Average" }
     if lower == "tpm" { return "TPM" }
     if lower == "powerprofile" { return "Power Profile" }
+    if lower == "wallpaper" { return "Wallpaper" }
     if lower == "processes" { return "Processes" }
     if lower == "users" { return "Users" }
     if lower == "datetime" { return "Date & Time" }
@@ -648,6 +649,15 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         let (_, _, _, exe, version) = opt ?? ("", "", "", "", "")
         let val = if version.len() > 0 { "${exe} ${version}" } else { exe }
         return [Row.value("Editor", val)]
+    };
+    if lower == "wallpaper" {
+        let opt = detect_wallpaper()
+        if opt is .None { return [] }
+        let path = opt ?? ""
+        if path.len() == 0 { return [] }
+        let base = basename(path.clone())
+        let args: Vec<(str, str)> = [("file-name", base.clone()), ("full-path", path.clone())]
+        return [Row.value(module_key(name, opts), formatted_or(base, "wallpaper", opts, args))]
     };
     if lower == "monitor" {
         let rows: Vec<Row> = Vec.new()
@@ -1266,6 +1276,12 @@ pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sy
         obj = obj.add_str("exe", exe)
         obj = obj.add_str("version", version)
         return json_outcome(obj)
+    };
+    if lower == "wallpaper" {
+        let opt = detect_wallpaper()
+        if opt is .None { return JsonOutcome.Error("Failed to detect the current wallpaper path") }
+        let path = opt ?? ""
+        return json_outcome(Json.Str(path))
     };
     if lower == "monitor" {
         return JsonOutcome.Error("Monitor module is an alias of Display module")

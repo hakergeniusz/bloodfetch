@@ -58,6 +58,7 @@ fn json_type_name(name: str) -> str {
     if lower == "bios" { return "BIOS" }
     if lower == "tpm" { return "TPM" }
     if lower == "powerprofile" { return "PowerProfile" }
+    if lower == "wallpaper" { return "Wallpaper" }
     if lower == "board" { return "Board" }
     if lower == "chassis" { return "Chassis" }
     if lower == "bootmgr" { return "Bootmgr" }

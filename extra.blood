@@ -486,3 +486,12 @@ pub fn detect_powerprofile() -> Option<PowerProfileData> needs { std.sys.Fs } {
     }
     .None
 }
+
+pub fn detect_wallpaper() -> Option<str> needs { Gio, std.mem.Arena } {
+    let uri = gsettings_string("org.gnome.desktop.background", "picture-uri")
+    if uri.len() == 0 { return .None }
+    if uri.starts_with("file://") {
+        return .Some(uri[7..uri.len()].clone())
+    };
+    .Some(uri)
+}
