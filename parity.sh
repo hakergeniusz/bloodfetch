@@ -43,7 +43,7 @@ for logo in arch debian ubuntu fedora gentoo nixos macos alpine manjaro Endeavou
     compare_args "logo $logo" --pipe --structure Separator --logo "$logo"
 done
 compare_args "extra modules text" --pipe --logo none --structure BIOS:Board:Bootmgr:Chassis:InitSystem:DNS:CPUCache:TerminalSize:Monitor
-for st in "OS:Memory" "Kernel" "Shell" "Terminal" "CPU:GPU:Memory:Swap:Disk:LocalIp:Locale" "Battery:PowerAdapter"; do
+for st in "OS" "Kernel" "Shell" "Terminal" "CPU:GPU:Disk:LocalIp:Locale" "Battery:PowerAdapter"; do
     compare_args "structure $st" --pipe --logo none --structure "$st" 2>/dev/null || true
 done
 

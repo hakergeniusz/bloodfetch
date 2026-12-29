@@ -426,7 +426,13 @@ fn read_edid_connector(connector: str) -> Option<Edid> needs { std.sys.Fs } {
         let c1 = (l1.to_u64() + 64).to_u8()
         let c2 = (l2.to_u64() + 64).to_u8()
         let c3 = (l3.to_u64() + 64).to_u8()
-        name = "${c1.to_u32()}${c2.to_u32()}${c3.to_u32()}"
+        let nb: std.bytes.Bytes = std.bytes.Bytes.new()
+        nb.push_byte(c1)
+        nb.push_byte(c2)
+        nb.push_byte(c3)
+        let code = data[10].to_u64() | (data[11].to_u64() << 8)
+        let hex = std.text.fmt_hex_u64_upper(code, 4)
+        name = "${nb.to_str() ?? ""}${hex}"
     };
     let year: u64 = if data[17] > 0 && data[17] < 0xff { data[17].to_u64() + 1990 } else { 0 }
     let week: u64 = if year > 0 { data[16].to_u64() } else { 0 }
@@ -484,7 +490,40 @@ fn format_refresh_mhz(mhz: u64) -> str {
     "${whole}.${f3[0..end]}"
 }
 
+fn detect_displays_sysfs() -> Vec<DisplayData> needs { std.sys.Fs, std.mem.Arena } {
+    let out: Vec<DisplayData> = Vec.new()
+    let entries = try { std.sys.Fs.list("/sys/class/drm")? } catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        if !e.name.starts_with("card") || !e.name.contains("-") { continue }
+        let dash = try { e.name.find("-")? } catch { std.NotFound { .. } => continue }
+        let connector = e.name[dash + 1..e.name.len()].clone()
+        let status = read_trimmed("/sys/class/drm/${e.name}/status")
+        if status != "connected" { continue }
+        let mode = first_line(read_optional("/sys/class/drm/${e.name}/modes"))
+        let at = try { mode.find("x")? } catch { std.NotFound { .. } => continue }
+        let width = parse_u64_text(mode[0..at])
+        let height = parse_u64_text(mode[at + 1..mode.len()])
+        if width == 0 || height == 0 { continue }
+        let edid_opt = read_edid_connector(connector)
+        let edid = if edid_opt is .Some(val) { val } else { Edid { width, height, refresh: 0.0, preferred_refresh: 0.0, name: connector.clone(), physical_w: 0, physical_h: 0, bdp_w: 0, bdp_h: 0, serial: "", year: 0, week: 0, hdr: false } }
+        let built_in = connector.contains("eDP") || connector.contains("LVDS")
+        out.push(DisplayData {
+            id: generate_display_id(connector), name: edid.name, primary: true,
+            width, height, refresh: 0.0, refresh_text: "", dpi: 96,
+            preferred_width: edid.width, preferred_height: edid.height,
+            preferred_refresh: edid.preferred_refresh, preferred_refresh_text: format_float(edid.preferred_refresh),
+            physical_width: edid.bdp_w, physical_height: edid.bdp_h, rotation: 0, bit_depth: 0,
+            hdr_status: if edid.hdr { "Supported" } else { "Unsupported" },
+            display_type: if built_in { "Built-in" } else { "External" },
+            manufacture_year: edid.year, manufacture_week: edid.week, serial: edid.serial,
+            platform_api: "sysfs-drm",
+        })
+    };
+    out
+}
+
 fn detect_displays_drm() -> Vec<DisplayData> needs { Gio, std.sys.Fs, std.sys.Env, std.mem.Arena } {
+    if !wayland_reachable() { return detect_displays_sysfs() }
     let out: Vec<DisplayData> = Vec.new()
     let (mut_w, mut_h, mut_mhz) = mutter_mode()
     let w: u64 = mut_w
@@ -618,35 +657,7 @@ pub fn detect_displays() -> Vec<DisplayData> needs { Gio, std.sys.Host, std.sys.
         }
         if out.len() > 0 { return out }
     };
-    // sysfs fallback
-    let entries = try { std.sys.Fs.list("/sys/class/drm")? } catch { std.sys.IoError { .. } => return out }
-    for e in entries {
-        if !e.name.starts_with("card") || !e.name.contains("-") { continue }
-        let dash = try { e.name.find("-")? } catch { std.NotFound { .. } => continue }
-        let connector = e.name[dash + 1..e.name.len()].clone()
-        let status = read_trimmed("/sys/class/drm/${e.name}/status")
-        if status != "connected" { continue }
-        let mode = first_line(read_optional("/sys/class/drm/${e.name}/modes"))
-        let at = try { mode.find("x")? } catch { std.NotFound { .. } => continue }
-        let width = parse_u64_text(mode[0..at])
-        let height = parse_u64_text(mode[at + 1..mode.len()])
-        if width == 0 || height == 0 { continue }
-        let edid_opt = read_edid_connector(connector)
-        let edid = if edid_opt is .Some(val) { val } else { Edid { width, height, refresh: 0.0, preferred_refresh: 0.0, name: connector.clone(), physical_w: 0, physical_h: 0, bdp_w: 0, bdp_h: 0, serial: "", year: 0, week: 0, hdr: false } }
-        let built_in = connector.contains("eDP") || connector.contains("LVDS")
-        out.push(DisplayData {
-            id: generate_display_id(connector), name: edid.name, primary: false,
-            width, height, refresh: 0.0, refresh_text: "", dpi: 96,
-            preferred_width: edid.width, preferred_height: edid.height,
-            preferred_refresh: edid.preferred_refresh, preferred_refresh_text: format_float(edid.preferred_refresh),
-            physical_width: edid.bdp_w, physical_height: edid.bdp_h, rotation: 0, bit_depth: 0,
-            hdr_status: if edid.hdr { "Supported" } else { "Unsupported" },
-            display_type: if built_in { "Built-in" } else { "External" },
-            manufacture_year: edid.year, manufacture_week: edid.week, serial: edid.serial,
-            platform_api: "sysfs-drm",
-        })
-    };
-    out
+    detect_displays_sysfs()
 }
 
 pub fn display_text_value(d: DisplayData) -> str {
@@ -691,11 +702,12 @@ pub fn prepare_desktop() -> DesktopCache needs { Gio, std.sys.Host, std.sys.Env,
     let ds = detect_ds()
     let de = detect_de(ds)
     let wm = detect_wm(ds)
-    let theme = gtk_theme()
-    let icons = gtk_icons()
-    let font_raw = gtk_font()
-    let cursor_theme = gtk_cursor_theme()
-    let cursor_size: i32 = gtk_cursor_size()
+    let is_tty = std.text.ascii_lower_str(ds.wm_protocol_name) == "tty"
+    let theme = if is_tty { "" } else { gtk_theme() }
+    let icons = if is_tty { "" } else { gtk_icons() }
+    let font_raw = if is_tty { "" } else { gtk_font() }
+    let cursor_theme = if is_tty { "" } else { gtk_cursor_theme() }
+    let cursor_size: i32 = if is_tty { 0 } else { gtk_cursor_size() }
     let dummy_theme = theme.clone()
     let _ = dummy_theme
     let wm_theme: str = if wm.pretty_name == "Mutter" {

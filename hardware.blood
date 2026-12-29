@@ -369,6 +369,8 @@ pub fn detect_gpus() -> Vec<GpuData> needs { std.sys.Fs, Native, std.mem.Arena }
         let gpu_type = "Unknown"
         if vendor == "NVIDIA" && (name.starts_with("GeForce") || name.starts_with("Quadro") || name.starts_with("Tesla")) {
             gpu_type = "Discrete"
+        } else if vendor == "Intel" {
+            gpu_type = "Integrated"
         }
         out.push(GpuData {
             index: .None, core_count: .None, core_usage: .None,
@@ -463,6 +465,11 @@ pub fn detect_localips() -> Vec<LocalIpData> needs { std.sys.Fs } {
 pub fn detect_batteries() -> Vec<BatteryData> needs { std.sys.Fs } {
     let out: Vec<BatteryData> = Vec.new()
     let entries = try { std.sys.Fs.list("/sys/class/power_supply")? } catch { std.sys.IoError { .. } => [] }
+    let ac_online: bool = false
+    for e in entries {
+        let base = "/sys/class/power_supply/${e.name}"
+        if read_trimmed("${base}/type") == "Mains" && read_trimmed("${base}/online") == "1" { ac_online = true }
+    };
     for e in entries {
         let base = "/sys/class/power_supply/${e.name}"
         let ty = read_trimmed("${base}/type")
@@ -474,7 +481,8 @@ pub fn detect_batteries() -> Vec<BatteryData> needs { std.sys.Fs } {
         let capacity = try { std.num.parse_f64(cap_text)? } catch { std.Malformed { .. } => 0.0 }
         let status_text = read_trimmed("${base}/status")
         let status = "Unknown"
-        if status_text == "Charging" { status = "Charging" } else if status_text == "Discharging" { status = "Discharging" } else if status_text == "Full" || status_text == "Not charging" { status = "" }
+        if status_text == "Charging" { status = "Charging" } else if status_text == "Discharging" { status = "Discharging" } else if status_text == "Full" || status_text == "Not charging" { status = "" };
+        if ac_online { status = if status.len() > 0 { "AC Connected, ${status}" } else { "AC Connected" } }
         out.push(BatteryData {
             manufacturer: read_trimmed("${base}/manufacturer"),
             manufacture_date: "",

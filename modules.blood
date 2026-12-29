@@ -493,7 +493,8 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         let bats = detect_batteries()
         let rows: Vec<Row> = Vec.new()
         for b in bats {
-            rows.push(Row.value(module_key(name, opts), "${b.capacity.to_u64()}% ${b.status}"))
+            let bval = if b.status.len() > 0 { "${b.capacity.to_u64()}% [${b.status}]" } else { "${b.capacity.to_u64()}%" }
+            rows.push(Row.value(module_key(name, opts), bval))
         };
         return rows
     };
