@@ -135,7 +135,7 @@ pub fn format_size_custom(bytes: u64, ndigits: u64, binary_prefix: str, max_pref
     "${out}${unit}"
 }
 
-pub fn format_freq_custom(mhz: u64, ndigits: i64, space_mode: str) -> str {
+priv fn format_freq_custom(mhz: u64, ndigits: i64, space_mode: str) -> str {
     if mhz == 0 { return "" }
     let sp = space_mode != "never"
     if ndigits >= 0 {
@@ -189,7 +189,7 @@ pub fn format_percent(used: u64, total: u64) -> str {
     "${pct}%"
 }
 
-pub fn format_freq(mhz: u64) -> str {
+priv fn format_freq(mhz: u64) -> str {
     format_freq_custom(mhz, 2, "default")
 }
 
@@ -237,8 +237,8 @@ pub fn json_escape(s: str) -> str {
             b.push_str("\\u00")
             let hi: u8 = c >> 4
             let lo: u8 = c & 0x0f
-            b.push_byte(if hi < 10 { 48 + hi } else { 87 + hi })
-            b.push_byte(if lo < 10 { 48 + lo } else { 87 + lo })
+            b.push_byte(if hi < 10 { 48 + hi } else { 55 + hi })
+            b.push_byte(if lo < 10 { 48 + lo } else { 55 + lo })
         } else {
             b.push_byte(c)
         }

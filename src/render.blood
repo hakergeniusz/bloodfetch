@@ -43,27 +43,28 @@ fn key_suffix_digit(kt: str) -> str {
 
 pub fn key_prefix(row: Row, opts: Options, logo_width: u64) -> str {
     let out = ""
-    if row.key is .None {
+    let key0 = row.key ?? ""
+    if row.key is .None || key0 == " " {
         if opts.color {
             out = "${out}\x1b[m"
-            let oc = effective_output_color(opts)
+            let oc = if row.output_color is .Some(c) && c.len() > 0 { c.clone() } else { effective_output_color(opts) }
             if oc.len() > 0 { out = "${out}\x1b[${oc}m" }
         }
         return out
     };
-    let key = row.key ?? ""
+    let key = key0
     if opts.key_type != "none" {
         for _ in 0..opts.key_padding_left { out = "${out} " }
         if opts.color {
             out = "${out}\x1b[m"
             if opts.bright_color { out = "${out}\x1b[1m" }
-            let kc = effective_key_color(opts)
+            let kc = if row.key_color is .Some(c) && c.len() > 0 { c.clone() } else { effective_key_color(opts) }
             if kc.len() > 0 { out = "${out}\x1b[${kc}m" }
         };
         let show_str = opts.key_type != "icon"
         let show_icon = opts.key_type == "icon" || opts.key_type.starts_with("both")
         if show_icon {
-            let ic = icon_for_key(key)
+            let ic = if row.key_icon is .Some(ki) && ki.len() > 0 { ki.clone() } else { icon_for_key(key) }
             out = "${out}${ic}"
         };
         if show_str {
@@ -83,13 +84,14 @@ pub fn key_prefix(row: Row, opts: Options, logo_width: u64) -> str {
             let sc2 = effective_sep_color(opts)
             if sc2.len() > 0 { out = "${out}\x1b[m" }
         };
-        if opts.key_width > 0 {
-            out = "${out}\x1b[${opts.key_width + logo_width}G"
+        let kw = if row.key_width is .Some(w) && w > 0 { w } else { opts.key_width };
+        if kw > 0 {
+            out = "${out}\x1b[${kw + logo_width}G"
         }
     };
     if opts.color {
         out = "${out}\x1b[m"
-        let oc = effective_output_color(opts)
+        let oc = if row.output_color is .Some(c) && c.len() > 0 { c.clone() } else { effective_output_color(opts) }
         if oc.len() > 0 { out = "${out}\x1b[${oc}m" }
     };
     out
@@ -227,6 +229,25 @@ pub fn render_rows(rows: Vec<Row>, opts: Options, logo: Option<Logo>) -> str nee
 }
 
 pub fn render_rows_core(rows: Vec<Row>, opts: Options, logo: Option<Logo>, include_start: bool) -> str needs { Gio, std.mem.Arena } {
+    let has_lua_err = false
+    for r0 in rows {
+        if r0.value.starts_with("\x01\x02LUAERR:") { has_lua_err = true; break }
+    };
+    if has_lua_err {
+        let filtered: Vec<Row> = Vec.new()
+        for r in rows {
+            if r.value.starts_with("\x01\x02LUAERR:") {
+                let msg = r.value[9..r.value.len()].clone()
+                if opts.show_errors {
+                    if r.key is .None { filtered.push(Row.raw(msg)) }
+                    else { filtered.push(Row.error(r.key ?? "", msg)) }
+                }
+            } else {
+                filtered.push(r.clone())
+            }
+        };
+        return render_rows_core(filtered, opts.clone(), logo.clone(), include_start)
+    };
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let logo_active = !(logo is .None || !opts.logo)
     let top_mode = logo_active && opts.logo_position == "top"

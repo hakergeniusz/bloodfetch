@@ -425,6 +425,25 @@ pub fn detect_packages() -> PackageData needs { std.sys.Fs, std.sys.Env } {
     }
 }
 
+pub fn apply_package_disables(p_in: PackageData, disabled: Vec<str>) -> PackageData {
+    let p = p_in.clone()
+    for d in disabled {
+        let l = std.text.ascii_lower_str(d)
+        if l == "appimage" { p.appimage = 0 }
+        else if l == "apk" { p.apk = 0 }
+        else if l == "dpkg" { p.dpkg = 0 }
+        else if l == "emerge" { p.emerge = 0 }
+        else if l == "flatpak" { p.flatpak_system = 0; p.flatpak_user = 0 }
+        else if l == "nix" { p.nix_default = 0; p.nix_system = 0; p.nix_user = 0 }
+        else if l == "pacman" { p.pacman = 0; p.pacman_branch = "".clone() }
+        else if l == "rpm" { p.rpm = 0 }
+        else if l == "rum" { p.rum = 0 }
+        else if l == "snap" { p.snap = 0 }
+        else if l == "tce" { p.tce = 0 }
+    };
+    p.clone()
+}
+
 pub fn packages_total(p: PackageData) -> u64 {
     p.dpkg + p.flatpak_system + p.flatpak_user + p.pacman + p.apk + p.appimage + p.emerge + p.snap + p.tce + p.nix_default + p.nix_system + p.nix_user + p.rpm + p.rum
 }
@@ -461,9 +480,16 @@ pub fn proc_exe(pid: u64, comm: str) -> (str, str, str) needs { std.sys.Fs, Nati
     if cmdline.len() > 0 {
         let args = cmdline.split("\u{0}")
         if args.len() > 0 && args[0].len() > 0 {
-            exe = args[0].clone()
-            if args[0].starts_with("-") {
-                exe = args[0][1..args[0].len()].clone()
+            let first = args[0].clone()
+            let first_name = basename(first.clone())
+            exe = first.clone()
+            if first_name.starts_with("python") || first_name == "guile" {
+                let idx: u64 = 1
+                while idx < args.len() && args[idx].starts_with("-") { idx += 1 }
+                if idx < args.len() && args[idx].len() > 0 { exe = args[idx].clone() }
+            };
+            if exe.starts_with("-") {
+                exe = exe[1..exe.len()].clone()
             }
         }
     };

@@ -62,6 +62,7 @@ pub struct Options {
     pub key_width: u64
     pub key_padding_left: u64
     pub key_type: str
+    pub active_key_icon: Option<str>
     pub key_language: str
     pub key_language_explicit: bool
     pub show_errors: bool
@@ -107,8 +108,17 @@ pub struct Options {
     pub duration_abbreviation: bool
     pub duration_space_before_unit: str
     pub fraction_ndigits: i64
+    pub fraction_trailing_zeros: str
     pub temp_unit: str
+    pub temp_ndigits: u64
+    pub temp_color_green: Option<str>
+    pub temp_color_yellow: Option<str>
+    pub temp_color_red: Option<str>
+    pub temp_space_before_unit: str
     pub list_logos_filter: str
+    pub display_constants: Vec<str>
+    pub detect_version: bool
+    pub ds_force_drm: str
     pub gen_config: Option<str>
     pub watch_interval: u64
     pub spin_speed_per_frame: f64
@@ -169,6 +179,7 @@ pub fn default_options() -> Options {
         key_width: 0,
         key_padding_left: 0,
         key_type: "string".clone(),
+        active_key_icon: .None,
         key_language: "en".clone(),
         key_language_explicit: false,
         show_errors: false,
@@ -213,9 +224,18 @@ pub fn default_options() -> Options {
         freq_space_before_unit: "default".clone(),
         duration_abbreviation: false,
         duration_space_before_unit: "default".clone(),
-        fraction_ndigits: -1,
+        fraction_ndigits: 2,
+        fraction_trailing_zeros: "default".clone(),
         temp_unit: "default".clone(),
+        temp_ndigits: 1,
+        temp_color_green: .None,
+        temp_color_yellow: .None,
+        temp_color_red: .None,
+        temp_space_before_unit: "default".clone(),
         list_logos_filter: "".clone(),
+        display_constants: [],
+        detect_version: true,
+        ds_force_drm: "false".clone(),
         gen_config: .None,
         watch_interval: 0,
         spin_speed_per_frame: 0.0,
@@ -503,6 +523,14 @@ fn parse_color_value(value: str, current_keys: Option<str>, current_title: Optio
         }
     };
     out
+}
+
+pub fn module_color_error(raw: str, opts: Options) -> str {
+    try { parse_color_value(raw, opts.color_keys, opts.color_title, opts.color_output, opts.color_separator, opts.bright_color)?; "" } catch { BadArg { message, .. } => message.clone() }
+}
+
+pub fn module_color_code(raw: str, opts: Options) -> str {
+    try { parse_color_value(raw, opts.color_keys, opts.color_title, opts.color_output, opts.color_separator, opts.bright_color)? } catch { BadArg { .. } => "".clone() }
 }
 
 fn parse_hex_digit(c: u8) -> u64 {
@@ -799,7 +827,7 @@ pub fn parse_args(args: [str]) -> Options fails { BadArg } {
             opts.fraction_ndigits = require_ndigits(args, i, raw.clone(), -1, 9)?
             i += 1
         } else if a == "--fraction-trailing-zeros" {
-            let _ = require_enum(args, i, raw.clone(), "default|always|never")?
+            opts.fraction_trailing_zeros = std.text.ascii_lower_str(require_enum(args, i, raw.clone(), "default|always|never")?)
             i += 1
         } else if a == "--percent-type" {
             opts.percent_type = .Some(require_uint(args, i, raw.clone(), 4294967295)? % 256)
@@ -836,16 +864,26 @@ pub fn parse_args(args: [str]) -> Options fails { BadArg } {
                 else if a == "--bar-color-total" { opts.bar_color_total = .Some("".clone()) }
                 else { opts.bar_color_border = .Some("".clone()) }
             }
-        } else if a.starts_with("--temp-color-") {
-            if next_value(args, i) is .Some(_) { i += 1 }
-        } else if a == "--temp-unit" {
-            opts.temp_unit = std.text.ascii_lower_str(require_enum(args, i, raw.clone(), "default|d|celsius|c|fahrenheit|f|kelvin|k")?)
+        } else if a == "--temp-color-green" || a == "--temp-color-yellow" || a == "--temp-color-red" {
+            let value = require_str(args, i, raw.clone())?
             i += 1
+            let parsed = parse_color_value(value.clone(), opts.color_keys, opts.color_title, opts.color_output, opts.color_separator, opts.bright_color)?
+            if a == "--temp-color-green" { opts.temp_color_green = .Some(parsed.clone()) }
+            else if a == "--temp-color-yellow" { opts.temp_color_yellow = .Some(parsed.clone()) }
+            else { opts.temp_color_red = .Some(parsed.clone()) }
+        } else if a == "--temp-unit" {
+            let raw_u = require_enum(args, i, raw.clone(), "default|D|C|F|K|d|c|celsius|c|fahrenheit|f|kelvin|k")?
+            i += 1
+            let lu = std.text.ascii_lower_str(raw_u)
+            if lu == "f" || lu == "fahrenheit" { opts.temp_unit = "f".clone() }
+            else if lu == "k" || lu == "kelvin" { opts.temp_unit = "k".clone() }
+            else if lu == "c" || lu == "celsius" { opts.temp_unit = "c".clone() }
+            else { opts.temp_unit = "default".clone() }
         } else if a == "--temp-ndigits" {
-            let _ = require_uint(args, i, raw.clone(), 9)?
+            opts.temp_ndigits = require_uint(args, i, raw.clone(), 9)?
             i += 1
         } else if a == "--temp-space-before-unit" {
-            let _ = require_enum(args, i, raw.clone(), "default|always|never")?
+            opts.temp_space_before_unit = std.text.ascii_lower_str(require_enum(args, i, raw.clone(), "default|always|never")?)
             i += 1
         } else if a == "--bar-width" {
             opts.bar_width = require_uint(args, i, raw.clone(), 4294967295)? % 256
@@ -890,13 +928,17 @@ pub fn parse_args(args: [str]) -> Options fails { BadArg } {
         } else if a == "--processing-timeout" {
             opts.processing_timeout = require_int(args, i, raw.clone())?
             i += 1
-        } else if a == "--thread" || a == "--detect-version" {
+        } else if a == "--thread" {
             if next_value(args, i) is .Some(_) { i += 1 }
+        } else if a == "--detect-version" {
+            let v = next_value(args, i)
+            if v is .Some(_) { i += 1 };
+            opts.detect_version = bool_value(v)
         } else if a == "--wmi-timeout" {
             let _ = require_uint(args, i, raw.clone(), 4294967295)?
             i += 1
         } else if a == "--ds-force-drm" {
-            let _ = require_enum(args, i, raw.clone(), "true|sysfs-only|false")?
+            opts.ds_force_drm = std.text.ascii_lower_str(require_enum(args, i, raw.clone(), "true|sysfs-only|false")?)
             i += 1
         } else if a == "--dynamic-interval" {
             opts.watch_interval = require_uint(args, i, raw.clone(), 4294967295)?

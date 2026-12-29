@@ -4,6 +4,10 @@ pub struct Row {
     pub key: Option<str>
     pub value: str
     pub kind: RowKind
+    pub key_color: Option<str>
+    pub output_color: Option<str>
+    pub key_width: Option<u64>
+    pub key_icon: Option<str>
 }
 
 pub enum RowKind {
@@ -15,23 +19,23 @@ pub enum RowKind {
 }
 
 pub fn Row.value(key: str, value: str) -> Row {
-    Row { key: .Some(key.clone()), value: value.clone(), kind: .Value }
+    Row { key: .Some(key.clone()), value: value.clone(), kind: .Value, key_color: .None, output_color: .None, key_width: .None, key_icon: .None }
 }
 
 pub fn Row.title(value: str) -> Row {
-    Row { key: .None, value: value.clone(), kind: .Title }
+    Row { key: .None, value: value.clone(), kind: .Title, key_color: .None, output_color: .None, key_width: .None, key_icon: .None }
 }
 
 pub fn Row.separator(value: str) -> Row {
-    Row { key: .None, value: value.clone(), kind: .Separator }
+    Row { key: .None, value: value.clone(), kind: .Separator, key_color: .None, output_color: .None, key_width: .None, key_icon: .None }
 }
 
 pub fn Row.raw(value: str) -> Row {
-    Row { key: .None, value: value.clone(), kind: .Raw }
+    Row { key: .None, value: value.clone(), kind: .Raw, key_color: .None, output_color: .None, key_width: .None, key_icon: .None }
 }
 
 pub fn Row.error(key: str, value: str) -> Row {
-    Row { key: .Some(key.clone()), value: value.clone(), kind: .Error }
+    Row { key: .Some(key.clone()), value: value.clone(), kind: .Error, key_color: .None, output_color: .None, key_width: .None, key_icon: .None }
 }
 
 pub struct OsData {

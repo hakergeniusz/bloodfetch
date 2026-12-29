@@ -66,6 +66,19 @@ pub fn statvfs_data(path: str) -> (u64, u64, u64, u64) needs { Native, std.mem.A
     (total, free, files_total, files_used)
 }
 
+pub fn statvfs_avail_data(path: str) -> (u64, u64, u64, u64) needs { Native, std.mem.Arena } {
+    let buf = empty_statvfs()
+    let cpath = try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => return (0, 0, 0, 0) }
+    if Native.statvfs(cpath, mut buf) != 0 || buf.f_blocks == 0 || buf.f_frsize == 0 {
+        return (0, 0, 0, 0)
+    }
+    let total = buf.f_blocks * buf.f_frsize
+    let avail = buf.f_bavail * buf.f_frsize
+    let files_total = buf.f_files
+    let files_used = if buf.f_files >= buf.f_ffree { buf.f_files - buf.f_ffree } else { 0 }
+    (total, avail, files_total, files_used)
+}
+
 /// Root filesystem used/total in KiB, or (0, 0) on failure.
 pub fn root_disk() -> (u64, u64) needs { Native, std.mem.Arena } {
     let (total, _, _, _) = statvfs_data("/")

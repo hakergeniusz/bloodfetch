@@ -3,67 +3,79 @@ namespace bloodfetch
 pub fn icon_for_key(key: str) -> str {
     let l = std.text.ascii_lower_str(key)
     if l == "desktop environment" || l.starts_with("desktop environment (") || l.starts_with("desktop environment ") { return "" }
-    if l == "physical memory" || l.starts_with("physical memory (") || l.starts_with("physical memory ") { return "󰑭" }
     if l == "bluetooth radio" || l.starts_with("bluetooth radio (") || l.starts_with("bluetooth radio ") { return "󰐻" }
-    if l == "window manager" || l.starts_with("window manager (") || l.starts_with("window manager ") { return "" }
+    if l == "physical memory" || l.starts_with("physical memory (") || l.starts_with("physical memory ") { return "󰑭" }
     if l == "terminal theme" || l.starts_with("terminal theme (") || l.starts_with("terminal theme ") { return "󰔎" }
-    if l == "terminal font" || l.starts_with("terminal font (") || l.starts_with("terminal font ") { return "" }
+    if l == "window manager" || l.starts_with("window manager (") || l.starts_with("window manager ") { return "" }
+    if l == "login manager" || l.starts_with("login manager (") || l.starts_with("login manager ") { return "󰧨" }
+    if l == "physical disk" || l.starts_with("physical disk (") || l.starts_with("physical disk ") { return "󰋊" }
     if l == "power adapter" || l.starts_with("power adapter (") || l.starts_with("power adapter ") { return "󰚥" }
     if l == "power profile" || l.starts_with("power profile (") || l.starts_with("power profile ") { return "" }
-    if l == "physical disk" || l.starts_with("physical disk (") || l.starts_with("physical disk ") { return "󰋊" }
-    if l == "login manager" || l.starts_with("login manager (") || l.starts_with("login manager ") { return "󰧨" }
+    if l == "terminal font" || l.starts_with("terminal font (") || l.starts_with("terminal font ") { return "" }
+    if l == "terminal size" || l.starts_with("terminal size (") || l.starts_with("terminal size ") { return "󰲎" }
     if l == "top processes" || l.starts_with("top processes (") || l.starts_with("top processes ") { return "󰍛" }
+    if l == "boot manager" || l.starts_with("boot manager (") || l.starts_with("boot manager ") { return "" }
     if l == "load average" || l.starts_with("load average (") || l.starts_with("load average ") { return "" }
     if l == "media player" || l.starts_with("media player (") || l.starts_with("media player ") { return "󰥠" }
-    if l == "network i/o" || l.starts_with("network i/o (") || l.starts_with("network i/o ") { return "󰾆" }
     if l == "date & time" || l.starts_with("date & time (") || l.starts_with("date & time ") { return "" }
+    if l == "init system" || l.starts_with("init system (") || l.starts_with("init system ") { return "󰿄" }
+    if l == "network i/o" || l.starts_with("network i/o (") || l.starts_with("network i/o ") { return "󰾆" }
     if l == "brightness" || l.starts_with("brightness (") || l.starts_with("brightness ") { return "󰯪" }
-    if l == "cpu usage" || l.starts_with("cpu usage (") || l.starts_with("cpu usage ") { return "󰓅" }
-    if l == "wallpaper" || l.starts_with("wallpaper (") || l.starts_with("wallpaper ") { return "󰸉" }
     if l == "bluetooth" || l.starts_with("bluetooth (") || l.starts_with("bluetooth ") { return "" }
-    if l == "public ip" || l.starts_with("public ip (") || l.starts_with("public ip ") { return "󰩠" }
+    if l == "cpu cache" || l.starts_with("cpu cache (") || l.starts_with("cpu cache ") { return "" }
+    if l == "cpu usage" || l.starts_with("cpu usage (") || l.starts_with("cpu usage ") { return "󰓅" }
     if l == "processes" || l.starts_with("processes (") || l.starts_with("processes ") { return "" }
-    if l == "packages" || l.starts_with("packages (") || l.starts_with("packages ") { return "󰏖" }
-    if l == "wm theme" || l.starts_with("wm theme (") || l.starts_with("wm theme ") { return "󰓸" }
-    if l == "terminal" || l.starts_with("terminal (") || l.starts_with("terminal ") { return "" }
+    if l == "public ip" || l.starts_with("public ip (") || l.starts_with("public ip ") { return "󰩠" }
+    if l == "wallpaper" || l.starts_with("wallpaper (") || l.starts_with("wallpaper ") { return "󰸉" }
     if l == "disk i/o" || l.starts_with("disk i/o (") || l.starts_with("disk i/o ") { return "󰓅" }
-    if l == "local ip" || l.starts_with("local ip (") || l.starts_with("local ip ") { return "󰩟" }
     if l == "keyboard" || l.starts_with("keyboard (") || l.starts_with("keyboard ") { return "" }
-    if l == "display" || l.starts_with("display (") || l.starts_with("display ") { return "󰍹" }
+    if l == "local ip" || l.starts_with("local ip (") || l.starts_with("local ip ") { return "󰩟" }
+    if l == "packages" || l.starts_with("packages (") || l.starts_with("packages ") { return "󰏖" }
+    if l == "terminal" || l.starts_with("terminal (") || l.starts_with("terminal ") { return "" }
+    if l == "wm theme" || l.starts_with("wm theme (") || l.starts_with("wm theme ") { return "󰓸" }
     if l == "battery" || l.starts_with("battery (") || l.starts_with("battery ") { return "" }
-    if l == "gamepad" || l.starts_with("gamepad (") || l.starts_with("gamepad ") { return "󰺵" }
-    if l == "weather" || l.starts_with("weather (") || l.starts_with("weather ") { return "󰖙" }
+    if l == "chassis" || l.starts_with("chassis (") || l.starts_with("chassis ") { return "" }
     if l == "command" || l.starts_with("command (") || l.starts_with("command ") { return "" }
+    if l == "display" || l.starts_with("display (") || l.starts_with("display ") { return "󰍹" }
+    if l == "gamepad" || l.starts_with("gamepad (") || l.starts_with("gamepad ") { return "󰺵" }
+    if l == "monitor" || l.starts_with("monitor (") || l.starts_with("monitor ") { return "󰹑" }
     if l == "version" || l.starts_with("version (") || l.starts_with("version ") { return "" }
-    if l == "kernel" || l.starts_with("kernel (") || l.starts_with("kernel ") { return "" }
-    if l == "uptime" || l.starts_with("uptime (") || l.starts_with("uptime ") { return "" }
-    if l == "cursor" || l.starts_with("cursor (") || l.starts_with("cursor ") { return "󰆿" }
-    if l == "memory" || l.starts_with("memory (") || l.starts_with("memory ") { return "" }
-    if l == "locale" || l.starts_with("locale (") || l.starts_with("locale ") { return "" }
+    if l == "weather" || l.starts_with("weather (") || l.starts_with("weather ") { return "󰖙" }
     if l == "camera" || l.starts_with("camera (") || l.starts_with("camera ") { return "󰄀" }
+    if l == "colors" || l.starts_with("colors (") || l.starts_with("colors ") { return "" }
+    if l == "cursor" || l.starts_with("cursor (") || l.starts_with("cursor ") { return "󰆿" }
     if l == "custom" || l.starts_with("custom (") || l.starts_with("custom ") { return "" }
+    if l == "editor" || l.starts_with("editor (") || l.starts_with("editor ") { return "󱞎" }
+    if l == "kernel" || l.starts_with("kernel (") || l.starts_with("kernel ") { return "" }
+    if l == "locale" || l.starts_with("locale (") || l.starts_with("locale ") { return "" }
+    if l == "memory" || l.starts_with("memory (") || l.starts_with("memory ") { return "" }
     if l == "opencl" || l.starts_with("opencl (") || l.starts_with("opencl ") { return "" }
     if l == "opengl" || l.starts_with("opengl (") || l.starts_with("opengl ") { return "" }
+    if l == "uptime" || l.starts_with("uptime (") || l.starts_with("uptime ") { return "" }
     if l == "vulkan" || l.starts_with("vulkan (") || l.starts_with("vulkan ") { return "" }
-    if l == "shell" || l.starts_with("shell (") || l.starts_with("shell ") { return "" }
-    if l == "theme" || l.starts_with("theme (") || l.starts_with("theme ") { return "󰉼" }
-    if l == "icons" || l.starts_with("icons (") || l.starts_with("icons ") { return "" }
-    if l == "mouse" || l.starts_with("mouse (") || l.starts_with("mouse ") { return "󰍽" }
+    if l == "board" || l.starts_with("board (") || l.starts_with("board ") { return "" }
     if l == "btrfs" || l.starts_with("btrfs (") || l.starts_with("btrfs ") { return "󱑛" }
-    if l == "media" || l.starts_with("media (") || l.starts_with("media ") { return "" }
-    if l == "zpool" || l.starts_with("zpool (") || l.starts_with("zpool ") { return "󱑛" }
-    if l == "sound" || l.starts_with("sound (") || l.starts_with("sound ") { return "" }
-    if l == "wi-fi" || l.starts_with("wi-fi (") || l.starts_with("wi-fi ") { return "" }
     if l == "codec" || l.starts_with("codec (") || l.starts_with("codec ") { return "󰈫" }
+    if l == "icons" || l.starts_with("icons (") || l.starts_with("icons ") { return "" }
+    if l == "media" || l.starts_with("media (") || l.starts_with("media ") { return "" }
+    if l == "mouse" || l.starts_with("mouse (") || l.starts_with("mouse ") { return "󰍽" }
+    if l == "shell" || l.starts_with("shell (") || l.starts_with("shell ") { return "" }
+    if l == "sound" || l.starts_with("sound (") || l.starts_with("sound ") { return "" }
+    if l == "theme" || l.starts_with("theme (") || l.starts_with("theme ") { return "󰉼" }
+    if l == "title" || l.starts_with("title (") || l.starts_with("title ") { return "" }
     if l == "users" || l.starts_with("users (") || l.starts_with("users ") { return "" }
-    if l == "host" || l.starts_with("host (") || l.starts_with("host ") { return "󰌢" }
-    if l == "font" || l.starts_with("font (") || l.starts_with("font ") { return "" }
-    if l == "swap" || l.starts_with("swap (") || l.starts_with("swap ") { return "󰓡" }
+    if l == "wi-fi" || l.starts_with("wi-fi (") || l.starts_with("wi-fi ") { return "" }
+    if l == "zpool" || l.starts_with("zpool (") || l.starts_with("zpool ") { return "󱑛" }
+    if l == "bios" || l.starts_with("bios (") || l.starts_with("bios ") { return "" }
     if l == "disk" || l.starts_with("disk (") || l.starts_with("disk ") { return "" }
+    if l == "font" || l.starts_with("font (") || l.starts_with("font ") { return "" }
+    if l == "host" || l.starts_with("host (") || l.starts_with("host ") { return "󰌢" }
+    if l == "swap" || l.starts_with("swap (") || l.starts_with("swap ") { return "󰓡" }
     if l == "cpu" || l.starts_with("cpu (") || l.starts_with("cpu ") { return "" }
+    if l == "dns" || l.starts_with("dns (") || l.starts_with("dns ") { return "󰇖" }
     if l == "gpu" || l.starts_with("gpu (") || l.starts_with("gpu ") { return "󰾲" }
-    if l == "tpm" || l.starts_with("tpm (") || l.starts_with("tpm ") { return "" }
     if l == "npu" || l.starts_with("npu (") || l.starts_with("npu ") { return "" }
+    if l == "tpm" || l.starts_with("tpm (") || l.starts_with("tpm ") { return "" }
     if l == "os" || l.starts_with("os (") || l.starts_with("os ") { return "" }
     ""
 }

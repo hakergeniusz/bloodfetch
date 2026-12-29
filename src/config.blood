@@ -4,6 +4,10 @@ pub struct ConfigModule {
     pub name: str
     pub format: Option<str>
     pub key: Option<str>
+    pub output_color: Option<str>
+    pub key_color: Option<str>
+    pub key_width: Option<u64>
+    pub key_icon: Option<str>
     pub text: Option<str>
     pub shell: Option<str>
     pub param: Option<str>
@@ -28,6 +32,14 @@ pub struct ConfigModule {
     pub weather_output_format: Option<str>
     pub weather_timeout: u64
     pub condition_succeeded: Option<bool>
+    pub condition_system: Vec<str>
+    pub condition_system_present: bool
+    pub condition_not_system: Vec<str>
+    pub condition_not_system_present: bool
+    pub condition_arch: Vec<str>
+    pub condition_arch_present: bool
+    pub condition_not_arch: Vec<str>
+    pub condition_not_arch_present: bool
     pub packages_combined: bool
     pub disk_folders: Vec<str>
     pub localip_show_ipv6: bool
@@ -50,13 +62,83 @@ pub struct ConfigModule {
     pub disk_show_types: Vec<str>
     pub disk_show_given: bool
     pub dns_show_type: str
+    pub temp_enabled: bool
+    pub temp_green: u64
+    pub temp_yellow: u64
+    pub percent_green: Option<u64>
+    pub percent_yellow: Option<u64>
+    pub percent_type: Option<u64>
+    pub temp_sensor: Option<str>
+    pub show_pe_core_count: bool
+    pub cpucache_compact: bool
+    pub cpuusage_separate: bool
+    pub cpuusage_wait_time: u64
+    pub command_use_output: str
+    pub command_parallel: bool
+    pub colors_symbol: str
+    pub colors_padding_left: u64
+    pub colors_block_width: u64
+    pub colors_block_range0: u64
+    pub colors_block_range1: u64
+    pub colors_brightness: str
+    pub disk_hide_fs: Vec<str>
+    pub disk_show_regular: bool
+    pub disk_show_external: bool
+    pub disk_show_hidden: bool
+    pub disk_show_subvolumes: bool
+    pub disk_show_readonly: bool
+    pub disk_show_unknown: bool
+    pub disk_use_available: bool
+    pub diskio_name_prefix: str
+    pub diskio_detect_total: bool
+    pub diskio_wait_time: u64
+    pub display_precise_refresh_rate: bool
+    pub display_order: str
+    pub gpu_driver_specific: bool
+    pub gpu_detection_method: str
+    pub gpu_hide_type: str
+    pub loadavg_ndigits: u64
+    pub loadavg_compact: bool
+    pub localip_show_loop: bool
+    pub localip_ipv6_type: str
+    pub netio_name_prefix: str
+    pub netio_default_route_only: bool
+    pub netio_detect_total: bool
+    pub netio_wait_time: u64
+    pub opengl_library: str
+    pub packages_disabled: Vec<str>
+    pub physicaldisk_name_prefix: str
+    pub physicaldisk_hide_virtual: bool
+    pub physicaldisk_hide_unused: bool
+    pub physicaldisk_health: bool
+    pub physicalmemory_show_empty_slots: bool
+    pub processes_count_kprocs: bool
+    pub separator_string: str
+    pub separator_output_color: Option<str>
+    pub separator_times: u64
+    pub sound_sound_type: str
+    pub title_color_user: Option<str>
+    pub title_color_at: Option<str>
+    pub title_color_host: Option<str>
+    pub users_compact: bool
+    pub users_myself_only: bool
+    pub wm_detect_plugin: bool
+    pub keyboard_ignores: Vec<str>
+    pub mouse_ignores: Vec<str>
+    pub gamepad_ignores: Vec<str>
+    pub bluetooth_show_disconnected: bool
+    pub bluetooth_show_type: str
 }
 
 pub fn default_config_module(name: str) -> ConfigModule {
-    ConfigModule {
+    let cm = ConfigModule {
         name: name.clone(),
         format: .None,
         key: .None,
+        output_color: .None,
+        key_color: .None,
+        key_width: .None,
+        key_icon: .None,
         text: .None,
         shell: .None,
         param: .None,
@@ -81,6 +163,14 @@ pub fn default_config_module(name: str) -> ConfigModule {
         weather_output_format: .None,
         weather_timeout: 5000,
         condition_succeeded: .None,
+        condition_system: [],
+        condition_system_present: false,
+        condition_not_system: [],
+        condition_not_system_present: false,
+        condition_arch: [],
+        condition_arch_present: false,
+        condition_not_arch: [],
+        condition_not_arch_present: false,
         packages_combined: false,
         disk_folders: [],
         localip_show_ipv6: false,
@@ -103,7 +193,75 @@ pub fn default_config_module(name: str) -> ConfigModule {
         disk_show_types: [],
         disk_show_given: false,
         dns_show_type: "both".clone(),
-    }
+        temp_enabled: false,
+        temp_green: 60,
+        temp_yellow: 80,
+        percent_green: .None,
+        percent_yellow: .None,
+        percent_type: .None,
+        temp_sensor: .None,
+        show_pe_core_count: true,
+        cpucache_compact: false,
+        cpuusage_separate: false,
+        cpuusage_wait_time: 200,
+        command_use_output: "both".clone(),
+        command_parallel: true,
+        colors_symbol: "background".clone(),
+        colors_padding_left: 0,
+        colors_block_width: 3,
+        colors_block_range0: 0,
+        colors_block_range1: 15,
+        colors_brightness: "default".clone(),
+        disk_hide_fs: [],
+        disk_show_regular: true,
+        disk_show_external: true,
+        disk_show_hidden: false,
+        disk_show_subvolumes: false,
+        disk_show_readonly: true,
+        disk_show_unknown: false,
+        disk_use_available: false,
+        diskio_name_prefix: "".clone(),
+        diskio_detect_total: false,
+        diskio_wait_time: 250,
+        display_precise_refresh_rate: false,
+        display_order: "none".clone(),
+        gpu_driver_specific: false,
+        gpu_detection_method: "pci".clone(),
+        gpu_hide_type: "none".clone(),
+        loadavg_ndigits: 2,
+        loadavg_compact: true,
+        localip_show_loop: false,
+        localip_ipv6_type: "auto".clone(),
+        netio_name_prefix: "".clone(),
+        netio_default_route_only: true,
+        netio_detect_total: false,
+        netio_wait_time: 250,
+        opengl_library: "auto".clone(),
+        packages_disabled: [],
+        physicaldisk_name_prefix: "".clone(),
+        physicaldisk_hide_virtual: false,
+        physicaldisk_hide_unused: false,
+        physicaldisk_health: false,
+        physicalmemory_show_empty_slots: false,
+        processes_count_kprocs: false,
+        separator_string: "-".clone(),
+        separator_output_color: .None,
+        separator_times: 0,
+        sound_sound_type: "main".clone(),
+        title_color_user: .None,
+        title_color_at: .None,
+        title_color_host: .None,
+        users_compact: false,
+        users_myself_only: false,
+        wm_detect_plugin: false,
+        keyboard_ignores: [],
+        mouse_ignores: [],
+        gamepad_ignores: [],
+        bluetooth_show_disconnected: false,
+        bluetooth_show_type: "both".clone(),
+    };
+    if name == "PhysicalDisk" { cm.temp_green = 50; cm.temp_yellow = 70 };
+    cm
 }
 
 fn parse_show_types_into(cursor: std.json.Cursor, mut cm: ConfigModule) needs { std.mem.Arena } {
@@ -136,32 +294,80 @@ fn parse_show_types_into(cursor: std.json.Cursor, mut cm: ConfigModule) needs { 
     }
 }
 
+fn json_str_list_of(cursor: std.json.Cursor) -> Vec<str> needs { std.mem.Arena } {
+    let out: Vec<str> = Vec.new()
+    let kind = try { cursor.kind()? } catch { std.json.Bad { .. } => return out }
+    if kind == std.json.Kind.Str {
+        let v = try { cursor.as_str()? } catch { std.json.Bad { .. } => return out }
+        out.push(v.clone())
+        return out
+    };
+    if kind == std.json.Kind.Array {
+        let cur = cursor
+        loop {
+            let eo = try { cur.next_elem()? } catch { std.json.Bad { .. } => .None }
+            if eo is .None { break };
+            let el = eo ?? cur
+            let ek = try { el.kind()? } catch { std.json.Bad { .. } => continue }
+            if ek == std.json.Kind.Str {
+                out.push((try { el.as_str()? } catch { std.json.Bad { .. } => continue }).clone())
+            }
+        }
+    };
+    out
+}
+
+fn split_colon_join(items: Vec<str>, mut out: Vec<str>) -> Vec<str> {
+    for item in items {
+        for part in item.split(":") {
+            let t = part.trim()
+            if t.len() > 0 { out.push(t.clone()) }
+        }
+    };
+    out.clone()
+}
+
+fn parse_module_percent(v: std.json.Cursor, mut cm: ConfigModule) needs { std.mem.Arena } {
+    let kind = try { v.kind()? } catch { std.json.Bad { .. } => return }
+    if kind != std.json.Kind.Object { return };
+    let g = try { v.opt_u64("green")? } catch { std.json.Bad { .. } => .None }
+    if g is .Some(x) { if x <= 100 { cm.percent_green = .Some(x) } };
+    let y = try { v.opt_u64("yellow")? } catch { std.json.Bad { .. } => .None }
+    if y is .Some(x) { if x <= 100 { cm.percent_yellow = .Some(x) } };
+    let t_opt = try { v.opt_field("type")? } catch { std.json.Bad { .. } => .None }
+    if t_opt is .Some(tv) {
+        let tk = try { tv.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+        if tk == std.json.Kind.Number {
+            cm.percent_type = .Some(try { tv.as_u64()? } catch { std.json.Bad { .. } => 0 })
+        } else if tk == std.json.Kind.Array {
+            let flags: u64 = 0
+            let cur = tv
+            loop {
+                let eo = try { cur.next_elem()? } catch { std.json.Bad { .. } => .None }
+                if eo is .None { break };
+                let el = eo ?? cur
+                let ek = try { el.kind()? } catch { std.json.Bad { .. } => continue }
+                if ek == std.json.Kind.Str {
+                    let fs = std.text.ascii_lower_str(try { el.as_str()? } catch { std.json.Bad { .. } => continue })
+                    if fs == "num" { flags |= 1 }
+                    else if fs == "bar" { flags |= 2 }
+                    else if fs == "hide-others" { flags |= 4 }
+                    else if fs == "num-color" { flags |= 8 }
+                    else if fs == "bar-monochrome" { flags |= 16 }
+                }
+            };
+            cm.percent_type = .Some(flags)
+        }
+    }
+}
+
 fn strip_jsonc(text: str) -> str {
+    // Pass 1: strip comments, convert JSON5 single-quoted strings to double-quoted.
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let i: u64 = 0
     if text.len() >= 3 && text.byte(0) == 0xEF && text.byte(1) == 0xBB && text.byte(2) == 0xBF { i = 3 };
-    let in_str = false
-    let escape = false
     while i < text.len() {
         let c = text.byte(i)
-        if in_str {
-            out.push_byte(c)
-            if escape {
-                escape = false
-            } else if c == '\\' {
-                escape = true
-            } else if c == '"' {
-                in_str = false
-            };
-            i += 1
-            continue
-        };
-        if c == '"' {
-            in_str = true
-            out.push_byte(c)
-            i += 1
-            continue
-        };
         if c == '/' && i + 1 < text.len() && text.byte(i + 1) == '/' {
             i += 2
             while i < text.len() && text.byte(i) != '\n' { i += 1 }
@@ -173,11 +379,60 @@ fn strip_jsonc(text: str) -> str {
             if i + 1 < text.len() { i += 2 }
             continue
         };
+        if c == '"' {
+            out.push_byte(c)
+            i += 1
+            let esc = false
+            while i < text.len() {
+                let d = text.byte(i)
+                out.push_byte(d)
+                i += 1
+                if esc { esc = false }
+                else if d == '\\' { esc = true }
+                else if d == '"' { break }
+            };
+            continue
+        };
+        if c == '\'' {
+            out.push_byte('"')
+            i += 1
+            while i < text.len() {
+                let d = text.byte(i)
+                if d == '\\' && i + 1 < text.len() {
+                    let n = text.byte(i + 1)
+                    if n == '\'' {
+                        out.push_byte('\'')
+                    } else if n == '"' {
+                        out.push_byte('\\')
+                        out.push_byte('"')
+                    } else {
+                        out.push_byte('\\')
+                        out.push_byte(n)
+                    };
+                    i += 2
+                    continue
+                };
+                if d == '\'' {
+                    out.push_byte('"')
+                    i += 1
+                    break
+                };
+                if d == '"' {
+                    out.push_byte('\\')
+                    out.push_byte('"')
+                    i += 1
+                    continue
+                };
+                out.push_byte(d)
+                i += 1
+            };
+            continue
+        };
         out.push_byte(c)
         i += 1
     };
     let raw = out.to_str() ?? ""
-    // remove trailing commas before } or ]
+    // Pass 2: remove trailing commas before } or ].
     let res: std.bytes.Bytes = std.bytes.Bytes.new()
     let j: u64 = 0
     let in_s = false
@@ -207,7 +462,63 @@ fn strip_jsonc(text: str) -> str {
         res.push_byte(c)
         j += 1
     };
-    res.to_str() ?? ""
+    let raw2 = res.to_str() ?? ""
+    // Pass 3: quote unquoted JSON5 object keys.
+    let out2: std.bytes.Bytes = std.bytes.Bytes.new()
+    let k: u64 = 0
+    let in_s2 = false
+    let esc3 = false
+    let last_sig: u8 = 0
+    while k < raw2.len() {
+        let c = raw2.byte(k)
+        if in_s2 {
+            out2.push_byte(c)
+            if esc3 { esc3 = false }
+            else if c == '\\' { esc3 = true }
+            else if c == '"' { in_s2 = false };
+            k += 1
+            continue
+        };
+        if c == '"' {
+            in_s2 = true
+            out2.push_byte(c)
+            last_sig = c
+            k += 1
+            continue
+        };
+        let is_ident = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$'
+        if is_ident {
+            let s0 = k
+            k += 1
+            while k < raw2.len() {
+                let d = raw2.byte(k)
+                let ok = (d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || (d >= '0' && d <= '9') || d == '_' || d == '$'
+                if !ok { break };
+                k += 1
+            };
+            let ident = raw2[s0..k].clone()
+            let t = k
+            while t < raw2.len() {
+                let d = raw2.byte(t)
+                if d == ' ' || d == '\t' || d == '\n' || d == '\r' { t += 1 } else { break }
+            };
+            if t < raw2.len() && raw2.byte(t) == ':' && (last_sig == '{' || last_sig == ',') {
+                out2.push_byte('"')
+                let ii: u64 = 0
+                while ii < ident.len() { out2.push_byte(ident.byte(ii)); ii += 1 }
+                out2.push_byte('"')
+            } else {
+                let ii: u64 = 0
+                while ii < ident.len() { out2.push_byte(ident.byte(ii)); ii += 1 }
+            };
+            last_sig = raw2.byte(k - 1)
+            continue
+        };
+        out2.push_byte(c)
+        if c != ' ' && c != '\t' && c != '\n' && c != '\r' { last_sig = c };
+        k += 1
+    };
+    out2.to_str() ?? ""
 }
 
 pub fn load_config_modules(path: str) -> Vec<ConfigModule> needs { std.sys.Fs, std.mem.Arena } {
@@ -248,6 +559,12 @@ pub fn load_config_modules_text(text: str) -> Vec<ConfigModule> needs { std.mem.
                 cm.format = .Some(try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() })
             } else if k == "key" && vk == std.json.Kind.Str {
                 cm.key = .Some(try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() })
+            } else if k == "keyColor" && vk == std.json.Kind.Str {
+                cm.key_color = .Some(try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() })
+            } else if k == "keyWidth" && vk == std.json.Kind.Number {
+                cm.key_width = .Some(try { v.as_u64()? } catch { std.json.Bad { .. } => 0 })
+            } else if k == "keyIcon" && vk == std.json.Kind.Str {
+                cm.key_icon = .Some(try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() })
             } else if k == "text" && vk == std.json.Kind.Str {
                 cm.text = .Some(try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() })
             } else if k == "shell" && vk == std.json.Kind.Str {
@@ -283,16 +600,25 @@ pub fn load_config_modules_text(text: str) -> Vec<ConfigModule> needs { std.mem.
             } else if k == "processes" && vk == std.json.Kind.Number {
                 cm.top_processes = .Some(try { v.as_u64()? } catch { std.json.Bad { .. } => 5 })
             } else if k == "waitTime" && vk == std.json.Kind.Number {
-                cm.top_wait_time = .Some(try { v.as_u64()? } catch { std.json.Bad { .. } => 250 })
+                let wt = try { v.as_u64()? } catch { std.json.Bad { .. } => 250 }
+                cm.top_wait_time = .Some(wt)
+                cm.cpuusage_wait_time = wt
+                cm.diskio_wait_time = if wt > 0 { wt } else { 1 }
+                cm.netio_wait_time = if wt > 0 { wt } else { 1 }
             } else if k == "compact" {
                 let b = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
                 cm.top_compact = b
                 cm.brightness_compact = b
                 cm.localip_compact = b
+                cm.cpucache_compact = b
+                cm.loadavg_compact = b
+                cm.users_compact = b
             } else if k == "splitGPU" {
                 cm.codec_split_gpu = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
             } else if k == "showType" {
-                if cm.name == "dns" && vk == std.json.Kind.Str {
+                if cm.name == "bluetooth" && vk == std.json.Kind.Str {
+                    cm.bluetooth_show_type = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "both".clone() })
+                } else if cm.name == "dns" && vk == std.json.Kind.Str {
                     cm.dns_show_type = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "both".clone() })
                 } else if vk == std.json.Kind.Str {
                     let s = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "both".clone() })
@@ -332,7 +658,67 @@ pub fn load_config_modules_text(text: str) -> Vec<ConfigModule> needs { std.mem.
                 cm.weather_output_format = .Some(try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() })
             } else if k == "condition" && vk == std.json.Kind.Object {
                 let cs = try { v.opt_bool("succeeded")? } catch { std.json.Bad { .. } => .None }
-                if cs is .Some(b) { cm.condition_succeeded = .Some(b) }
+                if cs is .Some(b) { cm.condition_succeeded = .Some(b) };
+                let cso = cfg_field(v, "system")
+                if cso is .Some(cv) {
+                    cm.condition_system_present = true
+                    let ck = cfg_kind_of(cv)
+                    if ck == std.json.Kind.Str { cm.condition_system.push(try { cv.as_str()? } catch { std.json.Bad { .. } => "".clone() }) }
+                    else if ck == std.json.Kind.Array {
+                        let cur = cv
+                        loop {
+                            let eo = try { cur.next_elem()? } catch { std.json.Bad { .. } => .None }
+                            if eo is .None { break };
+                            let el = eo ?? cur
+                            if cfg_kind_of(el) == std.json.Kind.Str { cm.condition_system.push(try { el.as_str()? } catch { std.json.Bad { .. } => "".clone() }) }
+                        }
+                    }
+                };
+                let cnso = cfg_field(v, "!system")
+                if cnso is .Some(cv) {
+                    cm.condition_not_system_present = true
+                    let ck = cfg_kind_of(cv)
+                    if ck == std.json.Kind.Str { cm.condition_not_system.push(try { cv.as_str()? } catch { std.json.Bad { .. } => "".clone() }) }
+                    else if ck == std.json.Kind.Array {
+                        let cur = cv
+                        loop {
+                            let eo = try { cur.next_elem()? } catch { std.json.Bad { .. } => .None }
+                            if eo is .None { break };
+                            let el = eo ?? cur
+                            if cfg_kind_of(el) == std.json.Kind.Str { cm.condition_not_system.push(try { el.as_str()? } catch { std.json.Bad { .. } => "".clone() }) }
+                        }
+                    }
+                };
+                let cao = cfg_field(v, "arch")
+                if cao is .Some(cv) {
+                    cm.condition_arch_present = true
+                    let ck = cfg_kind_of(cv)
+                    if ck == std.json.Kind.Str { cm.condition_arch.push(try { cv.as_str()? } catch { std.json.Bad { .. } => "".clone() }) }
+                    else if ck == std.json.Kind.Array {
+                        let cur = cv
+                        loop {
+                            let eo = try { cur.next_elem()? } catch { std.json.Bad { .. } => .None }
+                            if eo is .None { break };
+                            let el = eo ?? cur
+                            if cfg_kind_of(el) == std.json.Kind.Str { cm.condition_arch.push(try { el.as_str()? } catch { std.json.Bad { .. } => "".clone() }) }
+                        }
+                    }
+                };
+                let cnao = cfg_field(v, "!arch")
+                if cnao is .Some(cv) {
+                    cm.condition_not_arch_present = true
+                    let ck = cfg_kind_of(cv)
+                    if ck == std.json.Kind.Str { cm.condition_not_arch.push(try { cv.as_str()? } catch { std.json.Bad { .. } => "".clone() }) }
+                    else if ck == std.json.Kind.Array {
+                        let cur = cv
+                        loop {
+                            let eo = try { cur.next_elem()? } catch { std.json.Bad { .. } => .None }
+                            if eo is .None { break };
+                            let el = eo ?? cur
+                            if cfg_kind_of(el) == std.json.Kind.Str { cm.condition_not_arch.push(try { el.as_str()? } catch { std.json.Bad { .. } => "".clone() }) }
+                        }
+                    }
+                }
             } else if k == "combined" {
                 cm.packages_combined = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
             } else if k == "folders" {
@@ -355,13 +741,141 @@ pub fn load_config_modules_text(text: str) -> Vec<ConfigModule> needs { std.mem.
             } else if k == "showPrefixLen" {
                 cm.localip_show_prefix = try { v.as_bool()? } catch { std.json.Bad { .. } => true }
             } else if k == "showIpv6" {
-                if vk == std.json.Kind.Bool { cm.localip_show_ipv6 = try { v.as_bool()? } catch { std.json.Bad { .. } => false } }
-            } else if k == "compactType" && vk == std.json.Kind.Str {
-                cm.display_compact_type = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() })
+                if vk == std.json.Kind.Bool { cm.localip_show_ipv6 = try { v.as_bool()? } catch { std.json.Bad { .. } => false }; cm.localip_ipv6_type = "auto".clone() }
+                else if vk == std.json.Kind.Str {
+                    let s = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "auto".clone() })
+                    if s == "auto" || s == "gua" || s == "ula" || s == "lla" || s == "unknown" {
+                        cm.localip_show_ipv6 = true
+                        cm.localip_ipv6_type = s
+                    }
+                }
+            } else if k == "compactType" {
+                if vk == std.json.Kind.Null { cm.display_compact_type = "none".clone() }
+                else if vk == std.json.Kind.Str { cm.display_compact_type = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "none".clone() }) }
+            } else if k == "preciseRefreshRate" {
+                cm.display_precise_refresh_rate = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "order" {
+                if vk == std.json.Kind.Null { cm.display_order = "none".clone() }
+                else if vk == std.json.Kind.Str { cm.display_order = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "none".clone() }) }
+            } else if k == "driverSpecific" {
+                cm.gpu_driver_specific = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "detectionMethod" && vk == std.json.Kind.Str {
+                cm.gpu_detection_method = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "pci".clone() })
+            } else if k == "hideType" {
+                if vk == std.json.Kind.Null { cm.gpu_hide_type = "none".clone() }
+                else if vk == std.json.Kind.Str { cm.gpu_hide_type = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "none".clone() }) }
+            } else if k == "ndigits" && vk == std.json.Kind.Number {
+                let n = try { v.as_u64()? } catch { std.json.Bad { .. } => 2 }
+                if n <= 9 { cm.loadavg_ndigits = n }
+            } else if k == "showLoop" {
+                cm.localip_show_loop = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "library" && vk == std.json.Kind.Str {
+                cm.opengl_library = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "auto".clone() })
+            } else if k == "disabled" {
+                cm.packages_disabled = Vec.new()
+                let items = json_str_list_of(v)
+                for it in items { cm.packages_disabled.push(std.text.ascii_lower_str(it)) }
+            } else if k == "showEmptySlots" {
+                cm.physicalmemory_show_empty_slots = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "countKprocs" {
+                cm.processes_count_kprocs = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "string" && vk == std.json.Kind.Str {
+                cm.separator_string = try { v.as_str()? } catch { std.json.Bad { .. } => "-".clone() }
+            } else if k == "outputColor" && vk == std.json.Kind.Str {
+                let oc = try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() }
+                cm.separator_output_color = .Some(oc.clone())
+                cm.output_color = .Some(oc)
+            } else if k == "times" && vk == std.json.Kind.Number {
+                cm.separator_times = try { v.as_u64()? } catch { std.json.Bad { .. } => 0 }
+            } else if k == "soundType" && vk == std.json.Kind.Str {
+                cm.sound_sound_type = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "main".clone() })
+            } else if k == "myselfOnly" {
+                cm.users_myself_only = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "detectPlugin" {
+                cm.wm_detect_plugin = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "ignores" {
+                let items = json_str_list_of(v)
+                for it in items { cm.keyboard_ignores.push(it.clone()); cm.mouse_ignores.push(it.clone()); cm.gamepad_ignores.push(it.clone()) }
+            } else if k == "showDisconnected" {
+                cm.bluetooth_show_disconnected = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "useOutput" && vk == std.json.Kind.Str {
+                cm.command_use_output = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "both".clone() })
+            } else if k == "useStdErr" {
+                let b = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+                cm.command_use_output = if b { "stderr".clone() } else { "stdout".clone() }
+            } else if k == "parallel" {
+                cm.command_parallel = try { v.as_bool()? } catch { std.json.Bad { .. } => true }
+            } else if k == "symbol" && vk == std.json.Kind.Str {
+                cm.colors_symbol = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "background".clone() })
+            } else if k == "paddingLeft" && vk == std.json.Kind.Number {
+                cm.colors_padding_left = try { v.as_u64()? } catch { std.json.Bad { .. } => 0 }
+            } else if k == "brightness" && vk == std.json.Kind.Str {
+                cm.colors_brightness = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "default".clone() })
+            } else if k == "block" && vk == std.json.Kind.Object {
+                let w = try { v.opt_u64("width")? } catch { std.json.Bad { .. } => .None }
+                if w is .Some(x) { if x >= 1 && x <= 9 { cm.colors_block_width = x } };
+                let r_opt = try { v.opt_field("range")? } catch { std.json.Bad { .. } => .None }
+                if r_opt is .Some(rv) {
+                    let r0 = try { rv.index(0)?.as_u64()? } catch { std.json.Bad { .. } => 0u64 }
+                    let r1 = try { rv.index(1)?.as_u64()? } catch { std.json.Bad { .. } => 15u64 }
+                    if r0 <= r1 && r0 <= 15 && r1 <= 15 { cm.colors_block_range0 = r0; cm.colors_block_range1 = r1 }
+                }
+            } else if k == "hideFS" {
+                let items = json_str_list_of(v)
+                cm.disk_hide_fs = split_colon_join(items, mut cm.disk_hide_fs)
+            } else if k == "showRegular" {
+                let b = try { v.as_bool()? } catch { std.json.Bad { .. } => true }; cm.disk_show_regular = b
+            } else if k == "showExternal" {
+                let b = try { v.as_bool()? } catch { std.json.Bad { .. } => true }; cm.disk_show_external = b
+            } else if k == "showHidden" {
+                let b = try { v.as_bool()? } catch { std.json.Bad { .. } => false }; cm.disk_show_hidden = b
+            } else if k == "showSubvolumes" {
+                let b = try { v.as_bool()? } catch { std.json.Bad { .. } => false }; cm.disk_show_subvolumes = b
+            } else if k == "showReadOnly" {
+                let b = try { v.as_bool()? } catch { std.json.Bad { .. } => true }; cm.disk_show_readonly = b
+            } else if k == "showUnknown" {
+                let b = try { v.as_bool()? } catch { std.json.Bad { .. } => false }; cm.disk_show_unknown = b
+            } else if k == "useAvailable" {
+                cm.disk_use_available = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "detectTotal" {
+                let b = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+                cm.diskio_detect_total = b; cm.netio_detect_total = b
+            } else if k == "health" {
+                cm.physicaldisk_health = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "hideVirtual" {
+                cm.physicaldisk_hide_virtual = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "hideUnused" {
+                cm.physicaldisk_hide_unused = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+            } else if k == "tempSensor" && vk == std.json.Kind.Str {
+                cm.temp_sensor = .Some(try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() })
+            } else if k == "showPeCoreCount" {
+                cm.show_pe_core_count = try { v.as_bool()? } catch { std.json.Bad { .. } => true }
+            } else if k == "color" && cm.name == "title" && vk == std.json.Kind.Object {
+                let u = try { v.opt_str("user")? } catch { std.json.Bad { .. } => .None }
+                if u is .Some(x) { cm.title_color_user = .Some(x.clone()) };
+                let a = try { v.opt_str("at")? } catch { std.json.Bad { .. } => .None }
+                if a is .Some(x) { cm.title_color_at = .Some(x.clone()) };
+                let h = try { v.opt_str("host")? } catch { std.json.Bad { .. } => .None }
+                if h is .Some(x) { cm.title_color_host = .Some(x.clone()) }
             } else if k == "temp" {
-                cm.cpu_temp = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+                if vk == std.json.Kind.Bool {
+                    let b = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+                    cm.temp_enabled = b; cm.cpu_temp = b
+                } else if vk == std.json.Kind.Null {
+                    cm.temp_enabled = false; cm.cpu_temp = false
+                } else if vk == std.json.Kind.Object {
+                    cm.temp_enabled = true; cm.cpu_temp = true
+                    let g = try { v.opt_u64("green")? } catch { std.json.Bad { .. } => .None }
+                    if g is .Some(x) { if x <= 100 { cm.temp_green = x } };
+                    let y = try { v.opt_u64("yellow")? } catch { std.json.Bad { .. } => .None }
+                    if y is .Some(x) { if x <= 100 { cm.temp_yellow = x } }
+                }
+            } else if k == "percent" && vk == std.json.Kind.Object {
+                parse_module_percent(v, mut cm)
             } else if k == "separate" {
-                cm.swap_separate = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+                let b = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
+                cm.swap_separate = b
+                cm.cpuusage_separate = b
             } else if k == "showIpv4" {
                 cm.localip_show_ipv4 = try { v.as_bool()? } catch { std.json.Bad { .. } => true }
             } else if k == "showMac" {
@@ -373,9 +887,15 @@ pub fn load_config_modules_text(text: str) -> Vec<ConfigModule> needs { std.mem.
             } else if k == "showFlags" {
                 cm.localip_show_flags = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
             } else if k == "defaultRouteOnly" {
-                cm.localip_default_route_only = try { v.as_bool()? } catch { std.json.Bad { .. } => true }
+                let b = try { v.as_bool()? } catch { std.json.Bad { .. } => true }
+                cm.localip_default_route_only = b
+                cm.netio_default_route_only = b
             } else if k == "namePrefix" && vk == std.json.Kind.Str {
-                cm.localip_name_prefix = try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() }
+                let np = try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() }
+                cm.localip_name_prefix = np.clone()
+                cm.diskio_name_prefix = np.clone()
+                cm.netio_name_prefix = np.clone()
+                cm.physicaldisk_name_prefix = np
             } else if k == "showAllIps" {
                 cm.localip_all_ips = try { v.as_bool()? } catch { std.json.Bad { .. } => false }
             } else if k == "fqdn" {
@@ -423,6 +943,698 @@ pub fn load_config_modules_text(text: str) -> Vec<ConfigModule> needs { std.mem.
     out
 }
 
+
+fn cfg_kind_of(v: std.json.Cursor) -> std.json.Kind {
+    try { v.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+}
+
+fn cfg_field(obj: std.json.Cursor, name: str) -> Option<std.json.Cursor> {
+    let out: Option<std.json.Cursor> = try { .Some(obj.field(name)?) } catch { std.json.Bad { .. } => .None }
+    out
+}
+
+fn cfg_enum_error(v: std.json.Cursor, names: str, min_int: i64, max_int: i64) -> str {
+    let k = cfg_kind_of(v)
+    if k == std.json.Kind.Number {
+        let io = cfg_int_opt(v)
+        if io is .None { return "Invalid enum value type; must be a string or integer" }
+        let iv = io ?? 0
+        if iv < min_int || iv > max_int { return "Invalid enum integer" }
+        return ""
+    };
+    if k == std.json.Kind.Str {
+        let sv = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "" })
+        for part in names.split("|") {
+            if sv == part { return "" }
+        };
+        return "Invalid enum string"
+    };
+    "Invalid enum value type; must be a string or integer"
+}
+
+fn cfg_enum_name(v: std.json.Cursor, names: str) -> str needs { std.mem.Arena } {
+    let k = cfg_kind_of(v)
+    if k == std.json.Kind.Str {
+        return std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "" })
+    };
+    if k == std.json.Kind.Number {
+        let io = cfg_int_opt(v)
+        if io is .None { return "" };
+        let iv = io ?? -1
+        if iv < 0 { return "" };
+        let want = iv.to_u64()
+        let i: u64 = 0
+        for part in names.split("|") {
+            if i == want { return part.clone() };
+            i += 1
+        }
+    };
+    ""
+}
+
+fn cfg_uint_opt(v: std.json.Cursor) -> Option<u64> {
+    if cfg_kind_of(v) != std.json.Kind.Number { return .None }
+    let out: Option<u64> = try { .Some(v.as_u64()?) } catch { std.json.Bad { .. } => .None }
+    out
+}
+
+fn cfg_int_opt(v: std.json.Cursor) -> Option<i64> {
+    if cfg_kind_of(v) != std.json.Kind.Number { return .None }
+    let out: Option<i64> = try { .Some(v.as_i64()?) } catch { std.json.Bad { .. } => .None }
+    out
+}
+
+fn cfg_num_opt(v: std.json.Cursor) -> Option<f64> {
+    if cfg_kind_of(v) != std.json.Kind.Number { return .None }
+    let out: Option<f64> = try { .Some(v.as_f64()?) } catch { std.json.Bad { .. } => .None }
+    out
+}
+
+fn cfg_color_error(s: str) -> str {
+    let r = try { parse_color_value(s, .None, .None, .None, .None, false)? } catch { BadArg { message, .. } => return message.clone() }
+    if r.len() > 0 || s.len() == 0 { return "" };
+    ""
+}
+
+fn validate_general_cfg(root: std.json.Cursor) -> str needs { std.mem.Arena } {
+    let go = cfg_field(root, "general")
+    if go is .None { return "" }
+    let g = go ?? root
+    if cfg_kind_of(g) != std.json.Kind.Object { return "JsonConfig Error (general): Property 'general' must be an object" }
+    let cur = g
+    loop {
+        let fo = try { cur.next_field()? } catch { std.json.Bad { .. } => .None }
+        if fo is .None { break }
+        let f = fo ?? continue
+        let k = try { f.key_str()? } catch { std.json.Bad { .. } => continue }
+        let v = f.value
+        let err = ""
+        if k == "thread" || k == "processingTimeout" || k == "detectVersion" || k == "playerName" {
+            err = ""
+        } else if k == "preRun" {
+            err = "general.preRun is removed due to security concerns."
+        } else if k == "preload" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "Property 'general.preload' must be an object"
+            } else {
+                let lo = cfg_field(v, "lua")
+                if lo is .Some(lv) {
+                    if cfg_kind_of(lv) != std.json.Kind.Str {
+                        err = "Property 'general.preload.lua' must be a string"
+                    }
+                }
+            }
+        } else if k == "dsForceDrm" {
+            if cfg_kind_of(v) == std.json.Kind.Str {
+                let sv = std.text.ascii_lower_str(try { v.as_str()? } catch { std.json.Bad { .. } => "" })
+                if sv != "sysfs-only" && sv != "false" && sv != "true" {
+                    err = "Invalid enum value of `dsForceDrm`"
+                }
+            }
+        } else {
+            err = "Unknown general property"
+        };
+        if err.len() > 0 { return "JsonConfig Error (general.${k}): ${err}" }
+    };
+    ""
+}
+
+fn validate_space_unit_field(v: std.json.Cursor) -> str {
+    cfg_enum_error(v, "default|always|never", 0, 2)
+}
+
+fn validate_logo_cfg(root: std.json.Cursor) -> str needs { std.mem.Arena } {
+    let lo = cfg_field(root, "logo")
+    if lo is .None { return "" }
+    let l = lo ?? root
+    let lk = cfg_kind_of(l)
+    if lk == std.json.Kind.Null || lk == std.json.Kind.Str { return "" }
+    if lk != std.json.Kind.Object { return "JsonConfig Error (logo): Property 'logo' must be an object" }
+    let cur = l
+    loop {
+        let fo = try { cur.next_field()? } catch { std.json.Bad { .. } => .None }
+        if fo is .None { break }
+        let f = fo ?? continue
+        let k = try { f.key_str()? } catch { std.json.Bad { .. } => continue }
+        let v = f.value
+        let err = ""
+        if k == "type" {
+            err = cfg_enum_error(v, "auto|builtin|small|file|file-raw|data|data-raw|command-raw|sixel|kitty|kitty-direct|kitty-icat|iterm|chafa|raw|spin|none", 0, 16)
+        } else if k == "source" {
+            err = ""
+        } else if k == "color" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "Property 'color' must be an object"
+            } else {
+                let cc = v
+                loop {
+                    let cfo = try { cc.next_field()? } catch { std.json.Bad { .. } => .None }
+                    if cfo is .None { break }
+                    let cf = cfo ?? continue
+                    let ck = try { cf.key_str()? } catch { std.json.Bad { .. } => continue }
+                    let idx = color_slot_index(ck)
+                    if idx < 1 || idx > 9 {
+                        err = "Keys of property 'color' must be a number between 1 to 9"
+                        break
+                    };
+                    if cfg_kind_of(cf.value) == std.json.Kind.Str {
+                        let cs = try { cf.value.as_str()? } catch { std.json.Bad { .. } => "" }
+                        let cerr = cfg_color_error(cs)
+                        if cerr.len() > 0 { return "COLORERR:${cerr}" }
+                    }
+                }
+            }
+        } else if k == "width" || k == "height" {
+            if cfg_kind_of(v) != std.json.Kind.Null {
+                let bad = true
+                if cfg_kind_of(v) == std.json.Kind.Number {
+                    let io = cfg_int_opt(v)
+                    if io is .Some(iv) {
+                        let low = iv & 4294967295i64
+                        if low != 0 { bad = false }
+                    } else {
+                        let uo = cfg_uint_opt(v)
+                        if uo is .Some(uv) {
+                            let low = uv & 4294967295u64
+                            if low != 0 { bad = false }
+                        }
+                    }
+                };
+                if bad { err = if k == "width" { "Logo width must be a positive integer" } else { "Logo height must be a positive integer" } }
+            }
+        } else if k == "padding" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "Logo padding must be an object"
+            } else {
+                let pads = ["left", "top", "right", "bottom"]
+                for pn in pads {
+                    let po = cfg_field(v, pn)
+                    if po is .Some(pv) {
+                        if cfg_uint_opt(pv) is .None {
+                            err = "Logo padding values must be positive integers"
+                            break
+                        }
+                    }
+                }
+            }
+        } else if k == "printRemaining" || k == "preserveAspectRatio" {
+            err = ""
+        } else if k == "cache" {
+            let ck = cfg_kind_of(v)
+            if ck != std.json.Kind.Bool {
+                let ok = if ck == std.json.Kind.Str {
+                    let cs = try { v.as_str()? } catch { std.json.Bad { .. } => "" }
+                    std.text.ascii_lower_str(cs) == "regen"
+                } else { false };
+                if !ok { err = "Property 'logo.cache' must be a boolean or the string \"regen\"" }
+            }
+        } else if k == "recache" {
+            err = "Property 'logo.recache' has been replaced by 'logo.cache' with the value \"regen\""
+        } else if k == "position" {
+            err = cfg_enum_error(v, "left|top|right|auto", 0, 3)
+        } else if k == "animationFrame" {
+            if cfg_int_opt(v) is .None { err = "Property 'logo.animationFrame' must be an integer" }
+        } else if k == "spin" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "Property 'logo.spin' must be an object"
+            } else {
+                let sc = v
+                loop {
+                    let sfo = try { sc.next_field()? } catch { std.json.Bad { .. } => .None }
+                    if sfo is .None { break }
+                    let sf = sfo ?? continue
+                    let sk = try { sf.key_str()? } catch { std.json.Bad { .. } => continue }
+                    let sv = sf.value
+                    if sk == "speed" {
+                        if cfg_kind_of(sv) != std.json.Kind.Object {
+                            err = "Property 'logo.spin.speed' must be an object"
+                        } else {
+                            let pc = sv
+                            loop {
+                                let pfo = try { pc.next_field()? } catch { std.json.Bad { .. } => .None }
+                                if pfo is .None { break }
+                                let pf = pfo ?? continue
+                                let pk = try { pf.key_str()? } catch { std.json.Bad { .. } => continue }
+                                let pv = pf.value
+                                if pk == "perFrame" {
+                                    let n = cfg_num_opt(pv)
+                                    if n is .None || (n ?? 0.0) < -360.0 || (n ?? 0.0) > 360.0 {
+                                        err = "Property 'logo.spin.speed.perFrame' must be a number between -360 and 360"
+                                    }
+                                } else if pk == "perRound" {
+                                    let n = cfg_num_opt(pv)
+                                    if n is .None || (n ?? 0.0) < -3600.0 || (n ?? 0.0) > 3600.0 {
+                                        err = "Property 'logo.spin.speed.perRound' must be a number between -3600 and 3600"
+                                    }
+                                } else {
+                                    err = "Unknown logo.spin.speed key"
+                                };
+                                if err.len() > 0 { break }
+                            }
+                        }
+                    } else if sk == "tilt" {
+                        let n = cfg_num_opt(sv)
+                        if n is .None || (n ?? 0.0) < -80.0 || (n ?? 0.0) > 80.0 {
+                            err = "Property 'logo.spin.tilt' must be a number between -80 and 80"
+                        }
+                    } else if sk == "angle" {
+                        let n = cfg_num_opt(sv)
+                        if n is .None || (n ?? 0.0) < 0.0 || (n ?? 0.0) > 360.0 {
+                            err = "Property 'logo.spin.angle' must be a number between 0 and 360"
+                        }
+                    } else {
+                        err = "Unknown logo.spin key"
+                    };
+                    if err.len() > 0 { break }
+                }
+            }
+        } else if k == "chafa" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "Chafa config must be an object"
+            } else {
+                let cmo = cfg_field(v, "canvasMode")
+                if cmo is .Some(cv) { err = cfg_enum_error(cv, "truecolor|indexed_256|indexed_240|indexed_16|fgbg_bgfg|fgbg|indexed_8|indexed_16_8", 0, 7) };
+                if err.len() == 0 {
+                    let cso = cfg_field(v, "colorSpace")
+                    if cso is .Some(cv) { err = cfg_enum_error(cv, "rgb|din99d", 0, 1) }
+                };
+                if err.len() == 0 {
+                    let dmo = cfg_field(v, "ditherMode")
+                    if dmo is .Some(dv) { err = cfg_enum_error(dv, "none|ordered|diffusion", 0,2) }
+                }
+            }
+        } else {
+            err = "Unknown logo key"
+        };
+        if err.len() > 0 { return "JsonConfig Error (logo.${k}): ${err}" }
+    };
+    ""
+}
+
+fn validate_display_cfg(root: std.json.Cursor) -> str needs { std.mem.Arena } {
+    let do0 = cfg_field(root, "display")
+    if do0 is .None { return "" }
+    let d = do0 ?? root
+    if cfg_kind_of(d) != std.json.Kind.Object { return "JsonConfig Error (display): Property 'display' must be an object" }
+    let cur = d
+    loop {
+        let fo = try { cur.next_field()? } catch { std.json.Bad { .. } => .None }
+        if fo is .None { break }
+        let f = fo ?? continue
+        let k = try { f.key_str()? } catch { std.json.Bad { .. } => continue }
+        let v = f.value
+        let err = ""
+        if k == "stat" {
+            let vk = cfg_kind_of(v)
+            if vk == std.json.Kind.Bool {
+                err = ""
+            } else if vk == std.json.Kind.Number && cfg_uint_opt(v) is .Some(_) {
+                err = ""
+            } else {
+                err = "display.stat must be a boolean or a positive integer"
+            }
+        } else if k == "pipe" || k == "showErrors" || k == "disableLinewrap" || k == "hideCursor" || k == "brightColor" || k == "separator" || k == "noBuffer" {
+            err = ""
+        } else if k == "color" {
+            let vk = cfg_kind_of(v)
+            if vk != std.json.Kind.Str && vk != std.json.Kind.Object {
+                err = "display.color must be either a string or an object"
+            } else if vk == std.json.Kind.Str {
+                let cs = try { v.as_str()? } catch { std.json.Bad { .. } => "" }
+                let cerr = cfg_color_error(cs)
+                if cerr.len() > 0 { return "COLORERR:${cerr}" }
+            } else {
+                let subs = ["keys", "title", "output", "separator"]
+                for sk in subs {
+                    let so = cfg_field(v, sk)
+                    if so is .Some(sv) {
+                        if cfg_kind_of(sv) == std.json.Kind.Str {
+                            let cs = try { sv.as_str()? } catch { std.json.Bad { .. } => "" }
+                            let cerr = cfg_color_error(cs)
+                            if cerr.len() > 0 { return "COLORERR:${cerr}" }
+                        }
+                    }
+                }
+            }
+        } else if k == "duration" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "display.duration must be an object"
+            } else {
+                let so = cfg_field(v, "spaceBeforeUnit")
+                if so is .Some(sv) { err = validate_space_unit_field(sv) }
+            }
+        } else if k == "size" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "display.size must be an object"
+            } else {
+                let mo = cfg_field(v, "maxPrefix")
+                if mo is .Some(mv) { err = cfg_enum_error(mv, "b|kb|mb|gb|tb|pb|eb|zb|yb", 0, 8) };
+                if err.len() == 0 {
+                    let bo = cfg_field(v, "binaryPrefix")
+                    if bo is .Some(bv) { err = cfg_enum_error(bv, "iec|si|jedec", 0, 2) }
+                };
+                if err.len() == 0 {
+                    let no = cfg_field(v, "ndigits")
+                    if no is .Some(nv) {
+                        if cfg_kind_of(nv) != std.json.Kind.Number || cfg_uint_opt(nv) is .None {
+                            err = "display.size.ndigits must be an unsigned integer"
+                        } else if (cfg_uint_opt(nv) ?? 0) > 9 {
+                            err = "display.size.ndigits must be between 0 and 9"
+                        }
+                    }
+                };
+                if err.len() == 0 {
+                    let so = cfg_field(v, "spaceBeforeUnit")
+                    if so is .Some(sv) { err = validate_space_unit_field(sv) }
+                }
+            }
+        } else if k == "temp" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "display.temp must be an object"
+            } else {
+                let uo = cfg_field(v, "unit")
+                if uo is .Some(uv) { err = cfg_enum_error(uv, "default|d|celsius|c|fahrenheit|f|kelvin|k", 0, 3) };
+                if err.len() == 0 {
+                    let no = cfg_field(v, "ndigits")
+                    if no is .Some(nv) {
+                        if cfg_kind_of(nv) != std.json.Kind.Number || cfg_uint_opt(nv) is .None {
+                            err = "display.temp.ndigits must be an unsigned integer"
+                        } else if (cfg_uint_opt(nv) ?? 0) > 9 {
+                            err = "display.temp.ndigits must be between 0 and 9"
+                        }
+                    }
+                };
+                if err.len() == 0 {
+                    let co = cfg_field(v, "color")
+                    if co is .Some(cv) {
+                        if cfg_kind_of(cv) != std.json.Kind.Object { err = "display.temp.color must be an object" }
+                        else {
+                            let subs = ["green", "yellow", "red"]
+                            for sk in subs {
+                                let so = cfg_field(cv, sk)
+                                if so is .Some(sv) {
+                                    if cfg_kind_of(sv) == std.json.Kind.Str {
+                                        let cs = try { sv.as_str()? } catch { std.json.Bad { .. } => "" }
+                                        let cerr = cfg_color_error(cs)
+                                        if cerr.len() > 0 { return "COLORERR:${cerr}" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                if err.len() == 0 {
+                    let so = cfg_field(v, "spaceBeforeUnit")
+                    if so is .Some(sv) { err = validate_space_unit_field(sv) }
+                }
+            }
+        } else if k == "percent" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "display.percent must be an object"
+            } else {
+                let to = cfg_field(v, "type")
+                if to is .Some(tv) {
+                    let tk = cfg_kind_of(tv)
+                    if tk == std.json.Kind.Number {
+                        if cfg_uint_opt(tv) is .None { err = "Error: usage: percent.type must be a number or an array of strings" }
+                    } else if tk == std.json.Kind.Array {
+                        let ac = tv
+                        loop {
+                            let eo = try { ac.next_elem()? } catch { std.json.Bad { .. } => .None }
+                            if eo is .None { break }
+                            let el = eo ?? continue
+                            if cfg_kind_of(el) != std.json.Kind.Str {
+                                err = "Error: percent.type: invalid flag string"
+                                break
+                            };
+                            let fs = std.text.ascii_lower_str(try { el.as_str()? } catch { std.json.Bad { .. } => "" })
+                            if fs != "num" && fs != "bar" && fs != "hide-others" && fs != "num-color" && fs != "bar-monochrome" {
+                                err = "Error: percent.type: unknown flag string"
+                                break
+                            }
+                        }
+                    } else {
+                        err = "Error: usage: percent.type must be a number or an array of strings"
+                    }
+                };
+                if err.len() == 0 {
+                    let no = cfg_field(v, "ndigits")
+                    if no is .Some(nv) {
+                        if cfg_kind_of(nv) != std.json.Kind.Number || cfg_uint_opt(nv) is .None {
+                            err = "display.percent.ndigits must be an unsigned integer"
+                        } else if (cfg_uint_opt(nv) ?? 0) > 9 {
+                            err = "display.percent.ndigits must be between 0 and 9"
+                        }
+                    }
+                };
+                if err.len() == 0 {
+                    let co = cfg_field(v, "color")
+                    if co is .Some(cv) {
+                        if cfg_kind_of(cv) != std.json.Kind.Object { err = "display.percent.color must be an object" }
+                        else {
+                            let subs = ["green", "yellow", "red"]
+                            for sk in subs {
+                                let so = cfg_field(cv, sk)
+                                if so is .Some(sv) {
+                                    if cfg_kind_of(sv) == std.json.Kind.Str {
+                                        let cs = try { sv.as_str()? } catch { std.json.Bad { .. } => "" }
+                                        let cerr = cfg_color_error(cs)
+                                        if cerr.len() > 0 { return "COLORERR:${cerr}" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                if err.len() == 0 {
+                    let so = cfg_field(v, "spaceBeforeUnit")
+                    if so is .Some(sv) { err = validate_space_unit_field(sv) }
+                }
+            }
+        } else if k == "bar" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "display.bar must be an object"
+            } else {
+                let cho = cfg_field(v, "char")
+                if cho is .Some(cv) {
+                    if cfg_kind_of(cv) != std.json.Kind.Object { err = "display.bar.char must be an object" }
+                } else {
+                    if cfg_field(v, "charElapsed") is .Some(_) { err = "display.bar.charElapsed has been renamed to display.bar.char.elapsed." }
+                    else if cfg_field(v, "charTotal") is .Some(_) { err = "display.bar.charTotal has been renamed to display.bar.char.total." }
+                };
+                if err.len() == 0 {
+                    let bo = cfg_field(v, "border")
+                    if bo is .Some(bv) {
+                        let bk = cfg_kind_of(bv)
+                        if bk != std.json.Kind.Null && bk != std.json.Kind.Object { err = "display.bar.border must be an object" }
+                    } else {
+                        if cfg_field(v, "borderLeft") is .Some(_) { err = "display.bar.borderLeft has been renamed to display.bar.border.left." }
+                        else if cfg_field(v, "borderRight") is .Some(_) { err = "display.bar.borderRight has been renamed to display.bar.border.right." }
+                    }
+                };
+                if err.len() == 0 {
+                    let co = cfg_field(v, "color")
+                    if co is .Some(cv) {
+                        let ck = cfg_kind_of(cv)
+                        if ck != std.json.Kind.Null && ck != std.json.Kind.Object { err = "display.bar.color must be an object" }
+                        else if ck == std.json.Kind.Object {
+                            let eo = cfg_field(cv, "elapsed")
+                            if eo is .Some(ev) {
+                                if cfg_kind_of(ev) == std.json.Kind.Str {
+                                    let cs = try { ev.as_str()? } catch { std.json.Bad { .. } => "" }
+                                    if std.text.ascii_lower_str(cs) != "auto" {
+                                        let cerr = cfg_color_error(cs)
+                                        if cerr.len() > 0 { return "COLORERR:${cerr}" }
+                                    }
+                                }
+                            };
+                            let to0 = cfg_field(cv, "total")
+                            if to0 is .Some(tv) {
+                                if cfg_kind_of(tv) == std.json.Kind.Str {
+                                    let cs = try { tv.as_str()? } catch { std.json.Bad { .. } => "" }
+                                    let cerr = cfg_color_error(cs)
+                                    if cerr.len() > 0 { return "COLORERR:${cerr}" }
+                                }
+                            };
+                            let bo0 = cfg_field(cv, "border")
+                            if bo0 is .Some(bv) {
+                                if cfg_kind_of(bv) == std.json.Kind.Str {
+                                    let cs = try { bv.as_str()? } catch { std.json.Bad { .. } => "" }
+                                    let cerr = cfg_color_error(cs)
+                                    if cerr.len() > 0 { return "COLORERR:${cerr}" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if k == "fraction" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "display.fraction must be an object"
+            } else {
+                let no = cfg_field(v, "ndigits")
+                if no is .Some(nv) {
+                    if cfg_kind_of(nv) == std.json.Kind.Null {
+                        err = ""
+                    } else {
+                        let io = cfg_int_opt(nv)
+                        if io is .None { err = "display.fraction.ndigits must be an integer" }
+                        else {
+                            let x = io ?? 0
+                            if x < -1 || x > 9 { err = "display.fraction.ndigits must be between -1 and 9" }
+                        }
+                    }
+                };
+                if err.len() == 0 {
+                    let to0 = cfg_field(v, "trailingZeros")
+                    if to0 is .Some(tv) {
+                        if cfg_kind_of(tv) == std.json.Kind.Null { err = "" }
+                        else { err = cfg_enum_error(tv, "default|always|never", 0, 2) }
+                    }
+                }
+            }
+        } else if k == "key" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "display.key must be an object"
+            } else {
+                let to0 = cfg_field(v, "type")
+                if to0 is .Some(tv) {
+                    let tj = cfg_kind_of(tv)
+                    if tj == std.json.Kind.Number {
+                        let iv = cfg_int_opt(tv)
+                        if iv is .None { err = "Invalid enum value type; must be a string or integer" }
+                        else {
+                            let x = iv ?? 0
+                            let ok = x == 0 || x == 1 || x == 2 || x == 3 || x == 19 || x == 35 || x == 51 || x == 67
+                            if !ok { err = "Invalid enum integer" }
+                        }
+                    } else if tj == std.json.Kind.Str {
+                        let sv = std.text.ascii_lower_str(try { tv.as_str()? } catch { std.json.Bad { .. } => "" })
+                        let ok = sv == "none" || sv == "string" || sv == "icon" || sv == "both" || sv == "both-0" || sv == "both-1" || sv == "both-2" || sv == "both-3" || sv == "both-4"
+                        if !ok { err = "Invalid enum string" }
+                    } else {
+                        err = "Invalid enum value type; must be a string or integer"
+                    }
+                };
+                if err.len() == 0 {
+                    let lo0 = cfg_field(v, "language")
+                    if lo0 is .Some(lv) {
+                        let lk = cfg_kind_of(lv)
+                        if lk != std.json.Kind.Str && lk != std.json.Kind.Null { err = "display.key.language must be a string or null" }
+                    }
+                }
+            }
+        } else if k == "constants" {
+            if cfg_kind_of(v) != std.json.Kind.Array { err = "display.constants must be an array" }
+        } else if k == "freq" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "display.freq must be an object"
+            } else {
+                let no = cfg_field(v, "ndigits")
+                if no is .Some(nv) {
+                    if cfg_kind_of(nv) == std.json.Kind.Null { err = "" }
+                    else {
+                        let io = cfg_int_opt(nv)
+                        if io is .None { err = "display.freq.ndigits must be an integer" }
+                        else {
+                            let x = io ?? 0
+                            if x < -1 || x > 9 { err = "display.freq.ndigits must be between -1 and 9" }
+                        }
+                    }
+                };
+                if err.len() == 0 {
+                    let so = cfg_field(v, "spaceBeforeUnit")
+                    if so is .Some(sv) { err = validate_space_unit_field(sv) }
+                }
+            }
+        } else if k == "common" {
+            if cfg_kind_of(v) != std.json.Kind.Object {
+                err = "display.common must be an object"
+            } else {
+                let no = cfg_field(v, "ndigits")
+                if no is .Some(nv) {
+                    if cfg_kind_of(nv) != std.json.Kind.Number || cfg_uint_opt(nv) is .None {
+                        err = "display.common.ndigits must be an unsigned integer"
+                    } else if (cfg_uint_opt(nv) ?? 0) > 9 {
+                        err = "display.common.ndigits must be between 0 and 9"
+                    }
+                };
+                if err.len() == 0 {
+                    let so = cfg_field(v, "spaceBeforeUnit")
+                    if so is .Some(sv) { err = validate_space_unit_field(sv) }
+                }
+            }
+        } else {
+            err = "Unknown display property"
+        };
+        if err.len() > 0 { return "JsonConfig Error (display.${k}): ${err}" }
+    };
+    ""
+}
+
+fn color_slot_index(key: str) -> u64 {
+    let i: u64 = 0
+    while i < key.len() {
+        let c = key.byte(i)
+        if c != ' ' && c != '\t' { break };
+        i += 1
+    };
+    if i >= key.len() || key.byte(i) == '-' { return 0 }
+    let val: u64 = 0
+    let any = false
+    while i < key.len() {
+        let c = key.byte(i)
+        if c < '0' || c > '9' { break };
+        any = true
+        if val < 1000000 { val = val * 10 + (c - '0').to_u64() };
+        i += 1
+    };
+    if !any { return 0 };
+    val
+}
+
+pub fn validate_config_pre_text(text: str) -> str needs { std.mem.Arena } {
+    let cleaned = strip_jsonc(text)
+    if cleaned.len() == 0 { return "" }
+    let root = std.json.Cursor.new(cleaned)
+    if cfg_kind_of(root) != std.json.Kind.Object {
+        return "JsonConfig Error: Invalid JSON config format. Root value must be an object"
+    }
+    let e1 = validate_logo_cfg(root)
+    if e1.len() > 0 { return e1 }
+    let e2 = validate_general_cfg(root)
+    if e2.len() > 0 { return e2 }
+    ""
+}
+
+pub fn validate_config_display_text(text: str) -> str needs { std.mem.Arena } {
+    let cleaned = strip_jsonc(text)
+    if cleaned.len() == 0 { return "" }
+    let root = std.json.Cursor.new(cleaned)
+    if cfg_kind_of(root) != std.json.Kind.Object { return "" }
+    validate_display_cfg(root)
+}
+
+pub fn config_preload_lua(text: str) -> Option<str> needs { std.mem.Arena } {
+    let cleaned = strip_jsonc(text)
+    if cleaned.len() == 0 { return .None }
+    let root = std.json.Cursor.new(cleaned)
+    let go = cfg_field(root, "general")
+    if go is .None { return .None }
+    let g = go ?? root
+    if cfg_kind_of(g) != std.json.Kind.Object { return .None }
+    let po = cfg_field(g, "preload")
+    if po is .None { return .None }
+    let pr = po ?? g
+    if cfg_kind_of(pr) != std.json.Kind.Object { return .None }
+    let lo = cfg_field(pr, "lua")
+    if lo is .None { return .None }
+    let lv = lo ?? pr
+    if cfg_kind_of(lv) != std.json.Kind.Str { return .None }
+    let script = try { lv.as_str()? } catch { std.json.Bad { .. } => return .None }
+    .Some(script)
+}
+
 pub fn apply_config_root(path: str, opts: Options) -> Options needs { std.sys.Fs, std.mem.Arena } {
     let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => return opts.clone(), std.Malformed { .. } => return opts.clone() }
     apply_config_root_text(text, opts)
@@ -442,6 +1654,19 @@ pub fn apply_config_root_text(text: str, opts: Options) -> Options needs { std.m
             if pt is .Some(v) { o.processing_timeout = v }
             let pn = try { g.opt_str("playerName")? } catch { std.json.Bad { .. } => .None }
             if pn is .Some(v) { o.format_overrides.push(("player".clone(), v.clone())) }
+            let dv = try { g.opt_bool("detectVersion")? } catch { std.json.Bad { .. } => .None }
+            if dv is .Some(v) { o.detect_version = v };
+            let df = try { g.opt_field("dsForceDrm")? } catch { std.json.Bad { .. } => .None }
+            if df is .Some(dfv) {
+                let dfk = try { dfv.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+                if dfk == std.json.Kind.Bool {
+                    let bf = try { dfv.as_bool()? } catch { std.json.Bad { .. } => false }
+                    o.ds_force_drm = if bf { "true".clone() } else { "false".clone() }
+                } else if dfk == std.json.Kind.Str {
+                    let sf = try { dfv.as_str()? } catch { std.json.Bad { .. } => "false".clone() }
+                    o.ds_force_drm = std.text.ascii_lower_str(sf)
+                }
+            }
         }
     };
     // logo
@@ -464,17 +1689,17 @@ pub fn apply_config_root_text(text: str, opts: Options) -> Options needs { std.m
             let s = try { lf.as_str()? } catch { std.json.Bad { .. } => "".clone() }
             if !cli_logo_explicit { o.logo_name = s.clone(); o.logo = true }
         } else if lk == std.json.Kind.Object {
-            let lt = try { lf.opt_str("type")? } catch { std.json.Bad { .. } => .None }
-            if lt is .Some(v) {
-                let lv = std.text.ascii_lower_str(v)
+            let lt0 = cfg_field(lf, "type")
+            if lt0 is .Some(ltv) {
+                let lv = cfg_enum_name(ltv, "auto|builtin|small|file|file-raw|data|data-raw|command-raw|sixel|kitty|kitty-direct|kitty-icat|iterm|chafa|raw|spin|none")
                 if lv == "none" { if !cli_logo_explicit { o.logo = false } }
-                else if lv == "small" { o.logo_small = true; o.logo = true }
-                else if !cli_logo_explicit { o.logo_type = lv.clone() }
+                else if lv == "small" { if !cli_logo_explicit { o.logo_small = true; o.logo = true } }
+                else if !cli_logo_explicit && lv.len() > 0 { o.logo_type = lv.clone() }
             };
             let ls = try { lf.opt_str("source")? } catch { std.json.Bad { .. } => .None }
             if ls is .Some(v) { if !cli_logo_explicit { o.logo_name = v.clone(); o.logo = true } };
-            let lp = try { lf.opt_str("position")? } catch { std.json.Bad { .. } => .None }
-            if lp is .Some(v) { o.logo_position = std.text.ascii_lower_str(v) };
+            let lp0 = cfg_field(lf, "position")
+            if lp0 is .Some(lpv) { o.logo_position = cfg_enum_name(lpv, "left|top|right|auto") };
             let lpr = try { lf.opt_bool("printRemaining")? } catch { std.json.Bad { .. } => .None }
             if lpr is .Some(v) { o.logo_print_remaining = v };
             let lw = try { lf.opt_u64("width")? } catch { std.json.Bad { .. } => .None }
@@ -545,19 +1770,22 @@ pub fn apply_config_root_text(text: str, opts: Options) -> Options needs { std.m
                     if fg is .Some(v) { o.chafa_fg_only = v };
                     let sy = try { ch0.opt_str("symbols")? } catch { std.json.Bad { .. } => .None }
                     if sy is .Some(v) { o.chafa_symbols = v.clone() };
-                    let cm = try { ch0.opt_str("canvasMode")? } catch { std.json.Bad { .. } => .None }
-                    if cm is .Some(v) {
-                        let names = ["TRUECOLOR", "INDEXED_256", "INDEXED_240", "INDEXED_16", "FGBG_BGFG", "FGBG", "INDEXED_8", "INDEXED_16_8"]
-                        let lv = std.text.ascii_lower_str(v)
-                        for idx in 0..names.len() { if lv == std.text.ascii_lower_str(names[idx]) { o.chafa_canvas_mode = .Some(idx); break } }
+                    let cm = cfg_field(ch0, "canvasMode")
+                    if cm is .Some(cmv) {
+                        let names = ["truecolor", "indexed_256", "indexed_240", "indexed_16", "fgbg_bgfg", "fgbg", "indexed_8", "indexed_16_8"]
+                        let lv = cfg_enum_name(cmv, "truecolor|indexed_256|indexed_240|indexed_16|fgbg_bgfg|fgbg|indexed_8|indexed_16_8")
+                        for idx in 0..names.len() { if lv == names[idx] { o.chafa_canvas_mode = .Some(idx); break } }
                     };
-                    let cs = try { ch0.opt_str("colorSpace")? } catch { std.json.Bad { .. } => .None }
-                    if cs is .Some(v) { if std.text.ascii_lower_str(v) == "rgb" { o.chafa_color_space = .Some(0u64) } else if std.text.ascii_lower_str(v) == "din99d" { o.chafa_color_space = .Some(1u64) } };
-                    let dm = try { ch0.opt_str("ditherMode")? } catch { std.json.Bad { .. } => .None }
-                    if dm is .Some(v) {
-                        let names = ["NONE", "ORDERED", "DIFFUSION"]
-                        let lv = std.text.ascii_lower_str(v)
-                        for idx in 0..names.len() { if lv == std.text.ascii_lower_str(names[idx]) { o.chafa_dither_mode = .Some(idx); break } }
+                    let cs = cfg_field(ch0, "colorSpace")
+                    if cs is .Some(csv) {
+                        let lv = cfg_enum_name(csv, "rgb|din99d")
+                        if lv == "rgb" { o.chafa_color_space = .Some(0u64) } else if lv == "din99d" { o.chafa_color_space = .Some(1u64) }
+                    };
+                    let dm = cfg_field(ch0, "ditherMode")
+                    if dm is .Some(dmv) {
+                        let names = ["none", "ordered", "diffusion"]
+                        let lv = cfg_enum_name(dmv, "none|ordered|diffusion")
+                        for idx in 0..names.len() { if lv == names[idx] { o.chafa_dither_mode = .Some(idx); break } }
                     }
                 }
             };
@@ -598,6 +1826,60 @@ pub fn apply_config_root_text(text: str, opts: Options) -> Options needs { std.m
             if stat is .Some(v) {
                 if v >= 0 { o.show_stat = true; o.stat_ms = v; o.show_errors = true }
                 else { o.show_stat = true; o.stat_ms = -1 }
+            };
+            // fraction / common
+            let frac_opt = try { d.opt_field("fraction")? } catch { std.json.Bad { .. } => .None }
+            if frac_opt is .Some(fv) {
+                let fk = try { fv.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+                if fk == std.json.Kind.Object {
+                    let ndf = try { fv.opt_field("ndigits")? } catch { std.json.Bad { .. } => .None }
+                    if ndf is .Some(ndv) {
+                        let nk = try { ndv.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+                        if nk == std.json.Kind.Null { o.fraction_ndigits = -1 }
+                        else if nk == std.json.Kind.Number {
+                            let n = try { ndv.as_i64()? } catch { std.json.Bad { .. } => 2 }
+                            if n >= -1 && n <= 9 { o.fraction_ndigits = n }
+                        }
+                    };
+                    let tz = cfg_field(fv, "trailingZeros")
+                    if tz is .Some(tzv) {
+                        if cfg_kind_of(tzv) == std.json.Kind.Null { o.fraction_trailing_zeros = "default".clone() }
+                        else { o.fraction_trailing_zeros = cfg_enum_name(tzv, "default|always|never") }
+                    }
+                }
+            };
+            let common_opt = try { d.opt_field("common")? } catch { std.json.Bad { .. } => .None }
+            if common_opt is .Some(cmv) {
+                let ck2 = try { cmv.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+                if ck2 == std.json.Kind.Object {
+                    let nd = try { cmv.opt_u64("ndigits")? } catch { std.json.Bad { .. } => .None }
+                    if nd is .Some(v) {
+                        if v <= 9 {
+                            o.fraction_ndigits = v.to_i64()
+                            o.freq_ndigits = v.to_i64()
+                            o.percent_ndigits = .Some(v)
+                            o.size_ndigits = .Some(v)
+                            o.temp_ndigits = v
+                        }
+                    };
+                    let sp = cfg_field(cmv, "spaceBeforeUnit")
+                    if sp is .Some(spv) {
+                        let sv = cfg_enum_name(spv, "default|always|never")
+                        o.duration_space_before_unit = sv.clone()
+                        o.freq_space_before_unit = sv.clone()
+                        o.percent_space_before_unit = sv.clone()
+                        o.size_space_before_unit = sv.clone()
+                        o.temp_space_before_unit = sv
+                    }
+                }
+            };
+            let const_opt = try { d.opt_field("constants")? } catch { std.json.Bad { .. } => .None }
+            if const_opt is .Some(cv0) {
+                let ck0 = try { cv0.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+                if ck0 == std.json.Kind.Array {
+                    let items = json_str_list_of(cv0)
+                    for it in items { o.display_constants.push(it.clone()) }
+                }
             };
             // colors
             let col_opt = try { d.opt_field("color")? } catch { std.json.Bad { .. } => .None }
@@ -640,9 +1922,25 @@ pub fn apply_config_root_text(text: str, opts: Options) -> Options needs { std.m
                     if w is .Some(v) { if v <= 65535 { o.key_width = v } };
                     let pl = try { kv.opt_u64("paddingLeft")? } catch { std.json.Bad { .. } => .None }
                     if pl is .Some(v) { if v <= 65535 { o.key_padding_left = v } };
-                    let kt = try { kv.opt_str("type")? } catch { std.json.Bad { .. } => .None }
-                    if kt is .Some(v) { o.key_type = new_key_type(std.text.ascii_lower_str(v)) };
-                    let lang_field = try { kv.opt_field("language")? } catch { std.json.Bad { .. } => .None }
+                    let kt = cfg_field(kv, "type")
+                    if kt is .Some(ktv) {
+                        let kk0 = cfg_kind_of(ktv)
+                        if kk0 == std.json.Kind.Str {
+                            o.key_type = new_key_type(cfg_enum_name(ktv, "none|string|icon|both-0|both-1|both-2|both-3|both-4"))
+                        } else if kk0 == std.json.Kind.Number {
+                            let io = cfg_int_opt(ktv)
+                            let iv = io ?? -1
+                            if iv == 0 { o.key_type = "none".clone() }
+                            else if iv == 1 { o.key_type = "string".clone() }
+                            else if iv == 2 { o.key_type = "icon".clone() }
+                            else if iv == 3 { o.key_type = "both-0".clone() }
+                            else if iv == 19 { o.key_type = "both-1".clone() }
+                            else if iv == 35 { o.key_type = "both-2".clone() }
+                            else if iv == 51 { o.key_type = "both-3".clone() }
+                            else if iv == 67 { o.key_type = "both-4".clone() }
+                        }
+                    };
+                    let lang_field = cfg_field(kv, "language")
                     if lang_field is .Some(lf) {
                         if !o.key_language_explicit {
                             let lk = try { lf.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
@@ -664,44 +1962,110 @@ pub fn apply_config_root_text(text: str, opts: Options) -> Options needs { std.m
             if size_opt is .Some(sv) {
                 let nd = try { sv.opt_u64("ndigits")? } catch { std.json.Bad { .. } => .None }
                 if nd is .Some(v) { if v <= 9 { o.size_ndigits = .Some(v) } };
-                let bp = try { sv.opt_str("binaryPrefix")? } catch { std.json.Bad { .. } => .None }
-                if bp is .Some(v) { o.size_binary_prefix = std.text.ascii_lower_str(v) };
-                let sp = try { sv.opt_str("spaceBeforeUnit")? } catch { std.json.Bad { .. } => .None }
-                if sp is .Some(v) { o.size_space_before_unit = std.text.ascii_lower_str(v) };
-                let mp = try { sv.opt_str("maxPrefix")? } catch { std.json.Bad { .. } => .None }
-                if mp is .Some(v) {
+                let bp = cfg_field(sv, "binaryPrefix")
+                if bp is .Some(bpv) { o.size_binary_prefix = cfg_enum_name(bpv, "iec|si|jedec") };
+                let sp = cfg_field(sv, "spaceBeforeUnit")
+                if sp is .Some(spv) { o.size_space_before_unit = cfg_enum_name(spv, "default|always|never") };
+                let mp = cfg_field(sv, "maxPrefix")
+                if mp is .Some(mpv) {
                     let order = ["b", "kb", "mb", "gb", "tb", "pb", "eb", "zb", "yb"]
-                    let lv = std.text.ascii_lower_str(v)
+                    let lv = cfg_enum_name(mpv, "b|kb|mb|gb|tb|pb|eb|zb|yb")
                     for j in 0..order.len() { if lv == order[j] { o.size_max_prefix = .Some(j) } }
                 }
             };
             // freq
             let freq_opt = try { d.opt_field("freq")? } catch { std.json.Bad { .. } => .None }
             if freq_opt is .Some(fv) {
-                let nd = try { fv.opt_i64("ndigits")? } catch { std.json.Bad { .. } => .None }
-                if nd is .Some(v) { o.freq_ndigits = v };
-                let sp = try { fv.opt_str("spaceBeforeUnit")? } catch { std.json.Bad { .. } => .None }
-                if sp is .Some(v) { o.freq_space_before_unit = std.text.ascii_lower_str(v) }
+                let nd = cfg_field(fv, "ndigits")
+                if nd is .Some(ndv) {
+                    if cfg_kind_of(ndv) == std.json.Kind.Null { o.freq_ndigits = -1 }
+                    else {
+                        let io = cfg_int_opt(ndv)
+                        if io is .Some(v) { o.freq_ndigits = v }
+                    }
+                };
+                let sp = cfg_field(fv, "spaceBeforeUnit")
+                if sp is .Some(spv) { o.freq_space_before_unit = cfg_enum_name(spv, "default|always|never") }
             };
             // duration
             let dur_opt = try { d.opt_field("duration")? } catch { std.json.Bad { .. } => .None }
             if dur_opt is .Some(dv) {
                 let ab = try { dv.opt_bool("abbreviation")? } catch { std.json.Bad { .. } => .None }
                 if ab is .Some(v) { o.duration_abbreviation = v };
-                let sp = try { dv.opt_str("spaceBeforeUnit")? } catch { std.json.Bad { .. } => .None }
-                if sp is .Some(v) { o.duration_space_before_unit = std.text.ascii_lower_str(v) }
+                let sp = cfg_field(dv, "spaceBeforeUnit")
+                if sp is .Some(spv) { o.duration_space_before_unit = cfg_enum_name(spv, "default|always|never") }
+            };
+            // temp
+            let temp_opt = try { d.opt_field("temp")? } catch { std.json.Bad { .. } => .None }
+            if temp_opt is .Some(tv) {
+                let tk = try { tv.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+                if tk == std.json.Kind.Object {
+                    let tu = cfg_field(tv, "unit")
+                    if tu is .Some(tuv) {
+                        if cfg_kind_of(tuv) == std.json.Kind.Number {
+                            let io = cfg_int_opt(tuv)
+                            let iv = io ?? 0
+                            if iv == 1 { o.temp_unit = "c".clone() }
+                            else if iv == 2 { o.temp_unit = "f".clone() }
+                            else if iv == 3 { o.temp_unit = "k".clone() }
+                            else { o.temp_unit = "default".clone() }
+                        } else {
+                            let lv = cfg_enum_name(tuv, "default|d|celsius|c|fahrenheit|f|kelvin|k")
+                            if lv == "c" || lv == "celsius" { o.temp_unit = "c".clone() }
+                            else if lv == "f" || lv == "fahrenheit" { o.temp_unit = "f".clone() }
+                            else if lv == "k" || lv == "kelvin" { o.temp_unit = "k".clone() }
+                            else { o.temp_unit = "default".clone() }
+                        }
+                    };
+                    let nd = try { tv.opt_u64("ndigits")? } catch { std.json.Bad { .. } => .None }
+                    if nd is .Some(v) { if v <= 9 { o.temp_ndigits = v } };
+                    let sp = cfg_field(tv, "spaceBeforeUnit")
+                    if sp is .Some(spv) { o.temp_space_before_unit = cfg_enum_name(spv, "default|always|never") };
+                    let tc = try { tv.opt_field("color")? } catch { std.json.Bad { .. } => .None }
+                    if tc is .Some(cv) {
+                        let g = try { cv.opt_str("green")? } catch { std.json.Bad { .. } => .None }
+                        if g is .Some(v) { let p = try { parse_color_value(v, o.color_keys, o.color_title, o.color_output, o.color_separator, o.bright_color)? } catch { BadArg { .. } => "".clone() }; o.temp_color_green = .Some(p) };
+                        let y = try { cv.opt_str("yellow")? } catch { std.json.Bad { .. } => .None }
+                        if y is .Some(v) { let p = try { parse_color_value(v, o.color_keys, o.color_title, o.color_output, o.color_separator, o.bright_color)? } catch { BadArg { .. } => "".clone() }; o.temp_color_yellow = .Some(p) };
+                        let r = try { cv.opt_str("red")? } catch { std.json.Bad { .. } => .None }
+                        if r is .Some(v) { let p = try { parse_color_value(v, o.color_keys, o.color_title, o.color_output, o.color_separator, o.bright_color)? } catch { BadArg { .. } => "".clone() }; o.temp_color_red = .Some(p) }
+                    }
+                }
             };
             // percent
             let pct_opt = try { d.opt_field("percent")? } catch { std.json.Bad { .. } => .None }
             if pct_opt is .Some(pv) {
-                let ty = try { pv.opt_u64("type")? } catch { std.json.Bad { .. } => .None }
-                if ty is .Some(v) { o.percent_type = .Some(v) };
+                let ty_cur: Option<std.json.Cursor> = try { .Some(pv.field("type")?) } catch { std.json.Bad { .. } => .None }
+                if ty_cur is .Some(tv) {
+                    let tk = try { tv.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
+                    if tk == std.json.Kind.Number {
+                        o.percent_type = .Some(try { tv.as_u64()? } catch { std.json.Bad { .. } => 0 })
+                    } else if tk == std.json.Kind.Array {
+                        let flags: u64 = 0
+                        let cur = tv
+                        loop {
+                            let eo = try { cur.next_elem()? } catch { std.json.Bad { .. } => .None }
+                            if eo is .None { break };
+                            let el = eo ?? cur
+                            let ek = try { el.kind()? } catch { std.json.Bad { .. } => continue }
+                            if ek == std.json.Kind.Str {
+                                let fs = std.text.ascii_lower_str(try { el.as_str()? } catch { std.json.Bad { .. } => continue })
+                                if fs == "num" { flags |= 1 }
+                                else if fs == "bar" { flags |= 2 }
+                                else if fs == "hide-others" { flags |= 4 }
+                                else if fs == "num-color" { flags |= 8 }
+                                else if fs == "bar-monochrome" { flags |= 16 }
+                            }
+                        };
+                        o.percent_type = .Some(flags)
+                    }
+                };
                 let nd = try { pv.opt_u64("ndigits")? } catch { std.json.Bad { .. } => .None }
                 if nd is .Some(v) { if v <= 9 { o.percent_ndigits = .Some(v) } };
                 let w = try { pv.opt_u64("width")? } catch { std.json.Bad { .. } => .None }
                 if w is .Some(v) { if v <= 255 { o.percent_width = .Some(v) } };
-                let sp = try { pv.opt_str("spaceBeforeUnit")? } catch { std.json.Bad { .. } => .None }
-                if sp is .Some(v) { o.percent_space_before_unit = std.text.ascii_lower_str(v) };
+                let sp = cfg_field(pv, "spaceBeforeUnit")
+                if sp is .Some(spv) { o.percent_space_before_unit = cfg_enum_name(spv, "default|always|never") };
                 let pc_opt = try { pv.opt_field("color")? } catch { std.json.Bad { .. } => .None }
                 if pc_opt is .Some(pc) {
                     let g = try { pc.opt_str("green")? } catch { std.json.Bad { .. } => .None }
@@ -728,8 +2092,8 @@ pub fn apply_config_root_text(text: str, opts: Options) -> Options needs { std.m
                             if ct is .Some(v) { o.bar_char_total = v.clone() }
                         }
                     };
-                    let border = try { bv.opt_field("border")? } catch { std.json.Bad { .. } => .None }
-                    if border is .Some(bd) {
+                    let border_cur: Option<std.json.Cursor> = try { .Some(bv.field("border")?) } catch { std.json.Bad { .. } => .None }
+                    if border_cur is .Some(bd) {
                         let bdo = try { bd.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
                         if bdo == std.json.Kind.Null {
                             o.bar_border_left = "".clone(); o.bar_border_right = "".clone(); o.bar_border_left_elapsed = "".clone(); o.bar_border_right_elapsed = "".clone()
@@ -744,8 +2108,8 @@ pub fn apply_config_root_text(text: str, opts: Options) -> Options needs { std.m
                             if bre is .Some(v) { o.bar_border_right_elapsed = v.clone() }
                         }
                     };
-                    let bcol = try { bv.opt_field("color")? } catch { std.json.Bad { .. } => .None }
-                    if bcol is .Some(bc2) {
+                    let bcol_cur: Option<std.json.Cursor> = try { .Some(bv.field("color")?) } catch { std.json.Bad { .. } => .None }
+                    if bcol_cur is .Some(bc2) {
                         let bco = try { bc2.kind()? } catch { std.json.Bad { .. } => std.json.Kind.Null }
                         if bco == std.json.Kind.Null {
                             o.bar_color_elapsed = .Some("".clone()); o.bar_color_total = .Some("".clone()); o.bar_color_border = .Some("".clone())

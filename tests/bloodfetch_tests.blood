@@ -55,7 +55,7 @@ test "display width counts code points not bytes" {
 test "json escaping matches standard escapes" {
     assert json_escape("a\"b\\c") == "a\\\"b\\\\c"
     assert json_escape("line\nbreak\tand\rreturn") == "line\\nbreak\\tand\\rreturn"
-    assert json_escape("\u{0001}\u{001f}") == "\\u0001\\u001f"
+    assert json_escape("\u{0001}\u{001f}") == "\\u0001\\u001F"
     assert json_escape("\u{0008}\u{000c}") == "\\b\\f"
     assert json_escape("héllo λ") == "héllo λ"
 }

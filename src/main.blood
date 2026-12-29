@@ -8,6 +8,11 @@ priv fn env_opt(name: str) -> Option<str> needs { std.sys.Env } {
     std.sys.Env.var(name)
 }
 
+fn effective_pipe(opts: Options) -> bool needs { std.sys.Env, std.sys.Stdio } {
+    if opts.pipe_explicit { return opts.pipe };
+    !std.sys.Stdio.is_tty(1) || std.sys.Env.var("NO_COLOR") is .Some(_)
+}
+
 pub fn auto_color(mode: std.sys.ColorMode) -> bool needs { std.sys.Env, std.sys.Stdio } {
     color_enabled(
         mode,
@@ -141,7 +146,8 @@ fn module_effective_opts(opts: Options, name: str, cfg: Option<ConfigModule>) ->
             let exists = false
             for pair in o.format_overrides { if pair.0 == lower { exists = true } }
             if !exists { o.format_overrides.push((lower.clone(), f.clone())) }
-        }
+        };
+        o.active_key_icon = cm.key_icon.clone()
     };
     o
 }
@@ -459,14 +465,41 @@ fn make_spin_logo(opts: Options, angle: f64) -> Option<Logo> needs { std.sys.Fs,
     }
 }
 
+fn cond_matches(actual: str, list_val: Vec<str>) -> bool {
+    let la = std.text.ascii_lower_str(actual)
+    for item in list_val {
+        if la == std.text.ascii_lower_str(item) { return true }
+    };
+    false
+}
+
+fn condition_skip_sys(cm: ConfigModule, sysname: str, arch: str) -> bool {
+    if cm.condition_system_present && !cond_matches(sysname, cm.condition_system) { return true };
+    if cm.condition_not_system_present && cond_matches(sysname, cm.condition_not_system) { return true };
+    if cm.condition_arch_present && !cond_matches(arch, cm.condition_arch) { return true };
+    if cm.condition_not_arch_present && cond_matches(arch, cm.condition_not_arch) { return true };
+    false
+}
+
 fn collect_text_rows(modules: Vec<str>, opts: Options, cache: DesktopCache) -> (Vec<Row>, Options) needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
     let o = opts.clone()
     let all_rows: Vec<Row> = Vec.new()
-    let prev_success = false
+    let prev_success = true
+    let cond_sysname = ""
+    let cond_arch = ""
+    for mc in o.module_configs {
+        if mc.condition_system_present || mc.condition_not_system_present || mc.condition_arch_present || mc.condition_not_arch_present {
+            let kk = detect_kernel()
+            cond_sysname = kk.sysname.clone()
+            cond_arch = kk.arch.clone()
+            break
+        }
+    };
     for idx in 0..modules.len() {
         let name = modules[idx]
         let mcfg = module_cfg_for(name, o, idx)
         if mcfg is .Some(cm) {
+            if condition_skip_sys(cm.clone(), cond_sysname.clone(), cond_arch.clone()) { continue };
             if cm.condition_succeeded is .Some(expect) {
                 if prev_success != expect { continue }
             }
@@ -476,8 +509,17 @@ fn collect_text_rows(modules: Vec<str>, opts: Options, cache: DesktopCache) -> (
         let rows = module_text(name, eff, cache, mcfg)
         let elapsed_ms = timer.elapsed_ns().to_f64() / 1000000.0
         prev_success = rows.len() > 0
-        for r in rows {
-            all_rows.push(r.clone())
+        for r0 in rows {
+            let r = r0.clone()
+            if mcfg is .Some(cm) {
+                if cm.key_color is .Some(raw) { r.key_color = .Some(module_color_code(raw, o)) };
+                if cm.output_color is .Some(raw) {
+                    if cm.name != "separator" { r.output_color = .Some(module_color_code(raw, o)) }
+                };
+                if cm.key_width is .Some(w) { if w > 0 { r.key_width = .Some(w) } };
+                if cm.key_icon is .Some(ki) { if ki.len() > 0 { r.key_icon = .Some(ki.clone()) } }
+            };
+            all_rows.push(r)
         };
         if o.show_stat && o.stat_ms >= 0 {
             o.stat_entries.push((all_rows.len(), elapsed_ms))
@@ -487,26 +529,46 @@ fn collect_text_rows(modules: Vec<str>, opts: Options, cache: DesktopCache) -> (
 }
 
 pub fn render_json(modules: Vec<str>, opts: Options) -> str needs { std.sys.Host, std.sys.Env, std.sys.Fs, std.sys.Clock, std.mem.Arena, Native, Gio, CpuFfi } {
-    let cache: DesktopCache = if needs_desktop(modules) { prepare_desktop() } else { empty_desktop() }
+    let cache: DesktopCache = if needs_desktop(modules) { prepare_desktop(opts) } else { empty_desktop() }
     let arr = json_arr()
+    let prev_success = true
+    let cond_sysname = ""
+    let cond_arch = ""
+    for mc in opts.module_configs {
+        if mc.condition_system_present || mc.condition_not_system_present || mc.condition_arch_present || mc.condition_not_arch_present {
+            let kk = detect_kernel()
+            cond_sysname = kk.sysname.clone()
+            cond_arch = kk.arch.clone()
+            break
+        }
+    };
     for idx in 0..modules.len() {
         let name = modules[idx]
+        let mcfg = module_cfg_for(name, opts, idx)
+        if mcfg is .Some(cm) {
+            if condition_skip_sys(cm.clone(), cond_sysname.clone(), cond_arch.clone()) { continue };
+            if cm.condition_succeeded is .Some(expect) {
+                if prev_success != expect { continue }
+            }
+        };
         let item = json_obj()
         let ty = json_type_name(name)
         item = item.add_str("type", ty)
-        let mcfg = module_cfg_for(name, opts, idx)
         let timer = std.time.Timer.start()
-        let outcome = module_json(name, cache, mcfg)
+        let outcome = module_json(name, cache, mcfg, opts)
         let stat_ms = timer.elapsed_ns().to_f64() / 1000000.0
         match outcome {
             .Unsupported => {
                 item = item.add_str("error", "Unsupported for JSON format")
+                prev_success = false
             },
             .Error(message) => {
                 item = item.add_str("error", message)
+                prev_success = false
             },
             .Ok(result) => {
                 item = item.add_arr("result", result)
+                prev_success = true
             },
         };
         if opts.show_stat && opts.stat_ms >= 0 {
@@ -539,23 +601,131 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
             .Some(read_stdin_text())
         } else {
             let resolved = resolve_config_path(cfg_value)
-            if resolved is .Some(cpath) { .Some(read_optional(cpath)) } else { .None }
+            if resolved is .Some(cpath) {
+                if file_utf16_bom(cpath.clone()) {
+                    std.sys.Stdio.eprintln("Error: failed to parse JSON config file `${cfg_value}` at (1, 1): UTF-16 encoding is not supported")
+                    return 221u8
+                };
+                .Some(read_optional(cpath))
+            } else { .None }
         };
         if text_opt is .None && config_explicit && !is_none_cfg {
             std.sys.Stdio.eprintln("Error: couldn't find config: ${cfg_value}")
             return 158u8
         };
         if text_opt is .Some(cfg_text) {
+            let cfg_flags: i32 = if cfg_value == "-" { 0 } else {
+                let lv = std.text.ascii_lower_str(cfg_value)
+                if lv.ends_with(".json") { 0 }
+                else if lv.ends_with(".jsonc") { 12 }
+                else if lv.ends_with(".json5") { 15900 }
+                else { 12 }
+            };
+            let syn_err = json_validate(cfg_text.clone(), cfg_flags)
+            if syn_err.len() > 0 {
+                let parts = syn_err.split("\t")
+                let row = if parts.len() > 0 { parts[0].clone() } else { "0".clone() }
+                let col = if parts.len() > 1 { parts[1].clone() } else { "0".clone() }
+                let pos = if parts.len() > 2 { parts[2].clone() } else { "0".clone() }
+                let msg = if parts.len() > 3 { parts[3].clone() } else { "unknown error".clone() }
+                if cfg_value == "-" {
+                    std.sys.Stdio.eprintln("Error: failed to parse JSON from stdin at ${pos}: ${msg}")
+                } else {
+                    std.sys.Stdio.eprintln("Error: failed to parse JSON config file `${cfg_value}` at (${row}, ${col}): ${msg}")
+                };
+                return 221u8
+            };
+            let cfg_err = validate_config_pre_text(cfg_text.clone())
+            if cfg_err.len() > 0 {
+                if cfg_err.starts_with("COLORERR:") {
+                    std.sys.Stdio.eprintln("Error: ${cfg_err[9..cfg_err.len()]}")
+                    return 223u8
+                };
+                if cfg_err.starts_with("JsonConfig Error: ") {
+                    match (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(cfg_err))) {
+                        .Ok(_) => (),
+                        .Err(_) => (),
+                    }
+                } else {
+                    std.sys.Stdio.eprintln(cfg_err)
+                };
+                return 221u8
+            };
+            let pre_opt = config_preload_lua(cfg_text.clone())
+            if pre_opt is .Some(script) {
+                let lerr = lua_preload(script)
+                if lerr.len() > 0 {
+                    std.sys.Stdio.eprintln("JsonConfig Error (general.preload): ${lerr}")
+                    return 221u8
+                }
+            };
+            let cfg_err2 = validate_config_display_text(cfg_text.clone())
+            if cfg_err2.len() > 0 {
+                if cfg_err2.starts_with("COLORERR:") {
+                    std.sys.Stdio.eprintln("Error: ${cfg_err2[9..cfg_err2.len()]}")
+                    return 223u8
+                };
+                if cfg_err2.starts_with("JsonConfig Error: ") {
+                    match (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(cfg_err2))) {
+                        .Ok(_) => (),
+                        .Err(_) => (),
+                    }
+                } else {
+                    std.sys.Stdio.eprintln(cfg_err2)
+                };
+                return 221u8
+            };
             let mods = load_config_modules_text(cfg_text.clone())
             let cli_keys = opts.key_overrides.clone()
             opts = apply_config_root_text(cfg_text.clone(), opts)
             opts.key_overrides = cli_keys
             opts.module_configs = mods.clone()
+            let mod_cerr = ""
+            for cm0 in mods {
+                if cm0.output_color is .Some(raw) {
+                    let e0 = module_color_error(raw, opts)
+                    if e0.len() > 0 { mod_cerr = e0; break }
+                };
+                if cm0.key_color is .Some(raw) {
+                    let e0 = module_color_error(raw, opts)
+                    if e0.len() > 0 { mod_cerr = e0; break }
+                }
+            };
+            if mod_cerr.len() > 0 {
+                let eff_pipe = effective_pipe(opts)
+                if !eff_pipe {
+                    let pre = "\x1b[m"
+                    if opts.hide_cursor { pre = "${pre}\x1b[?25l" };
+                    if opts.disable_linewrap { pre = "${pre}\x1b[?7l" };
+                    let _ = write_text(pre)
+                };
+                std.sys.Stdio.eprintln("Error: ${mod_cerr}")
+                return 223u8
+            }
+            let bad_cmd_cond = false
+            for cm in mods {
+                if std.text.ascii_lower_str(cm.name) == "command" && cm.condition_succeeded is .Some(_) && cm.command_parallel { bad_cmd_cond = true }
+            };
+            if bad_cmd_cond {
+                let msg = "Module \"command\" cannot be combined with \"condition.succeeded\" while it runs in parallel: whether it is printed is only known in the print pass, so it cannot be prepared, and the prepared results are matched to modules by position. Set \"parallel\": false on it, or drop the condition."
+                if opts.json {
+                    let body = "{\n  \"error\": \"${json_escape(msg.clone())}\"\n}\n"
+                    if !effective_pipe(opts) {
+                        let pre = "\x1b[m"
+                        if opts.hide_cursor { pre = "${pre}\x1b[?25l" };
+                        if opts.disable_linewrap { pre = "${pre}\x1b[?7l" };
+                        return write_text("${pre}${body}")
+                    };
+                    return write_text(body)
+                };
+                if opts.show_errors { return write_text("JsonConfig: ${msg}\n") };
+                return write_text("\n")
+            };
             let struct_names: Vec<str> = Vec.new()
             for cm in mods {
                 struct_names.push(cm.name.clone())
             };
-            if struct_names.len() > 0 && !opts.structure_cli {
+            if !opts.structure_cli {
                 opts.structure = struct_names
                 opts.structure_given = true
             }
@@ -672,11 +842,18 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
         }
     };
     if opts.json {
-        return write_text(render_json(modules, opts))
+        let eff_pipe = effective_pipe(opts)
+        opts.color = !eff_pipe
+        let body = render_json(modules, opts)
+        if !eff_pipe {
+            let pre = "\x1b[m"
+            if opts.hide_cursor { pre = "${pre}\x1b[?25l" };
+            if opts.disable_linewrap { pre = "${pre}\x1b[?7l" };
+            return write_text("${pre}${body}")
+        };
+        return write_text(body)
     };
-    let use_color: bool = if opts.json {
-        false
-    } else if opts.pipe_explicit {
+    let use_color: bool = if opts.pipe_explicit {
         !opts.pipe
     } else {
         auto_color(.Auto)
@@ -977,7 +1154,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
             (360.0 / opts.spin_speed_per_round * opts.watch_interval.to_f64() / 1000.0)
         } else if opts.spin_speed_per_frame != 0.0 { opts.spin_speed_per_frame } else { 10.0 };
         while true {
-            let cache_round: DesktopCache = if needs_desktop(modules) { prepare_desktop() } else { empty_desktop() }
+            let cache_round: DesktopCache = if needs_desktop(modules) { prepare_desktop(opts) } else { empty_desktop() }
             let round_in = opts.clone()
             let (all_rows, round_opts) = collect_text_rows(modules, round_in, cache_round)
             let is_spin_watch = opts.logo_type == "spin" && opts.logo
@@ -1000,7 +1177,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
         let _ = write_text(cleanup)
         return 0
     };
-    let cache: DesktopCache = if needs_desktop(modules) { prepare_desktop() } else { empty_desktop() }
+    let cache: DesktopCache = if needs_desktop(modules) { prepare_desktop(opts) } else { empty_desktop() }
     let (all_rows, final_opts) = collect_text_rows(modules, opts, cache)
     if image_mode {
         let rows_text = render_image_rows(all_rows, final_opts, image_w, image_h, image_post)

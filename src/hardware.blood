@@ -54,10 +54,32 @@ pub fn detect_swap() -> Vec<SwapItem> needs { std.sys.Fs } {
     out
 }
 
-pub fn detect_disks() -> Vec<DiskData> needs { std.sys.Fs, Native, std.mem.Arena, CpuFfi } {
+fn disk_pattern_match(pattern: str, value: str) -> bool {
+    let pi: u64 = 0
+    let vi: u64 = 0
+    let star: i64 = -1
+    let match_i: u64 = 0
+    while vi < value.len() {
+        if pi < pattern.len() && pattern.byte(pi) == value.byte(vi) {
+            pi += 1; vi += 1; continue
+        } else if pi < pattern.len() && pattern.byte(pi) == '?' {
+            pi += 1; vi += 1; continue
+        } else if pi < pattern.len() && pattern.byte(pi) == '*' {
+            star = pi.to_i64(); pi += 1; match_i = vi; continue
+        } else if star >= 0 {
+            pi = (star.to_u64()) + 1; match_i += 1; vi = match_i; continue
+        };
+        return false
+    };
+    while pi < pattern.len() && pattern.byte(pi) == '*' { pi += 1 };
+    pi == pattern.len()
+}
+
+priv fn detect_disks_cfg(folders: Vec<str>, hide_folders: Vec<str>, hide_fs: Vec<str>, use_available: bool) -> Vec<DiskData> needs { std.sys.Fs, Native, std.mem.Arena, CpuFfi } {
     let out: Vec<DiskData> = Vec.new()
     let content = read_optional("/proc/mounts")
     let seen: Vec<str> = Vec.new()
+    let seen_zfs: Vec<str> = Vec.new()
     for line in content.lines() {
         let t = whitespace_tokens(line)
         if t.len() < 4 { continue }
@@ -65,33 +87,76 @@ pub fn detect_disks() -> Vec<DiskData> needs { std.sys.Fs, Native, std.mem.Arena
         let dir = decode_octal(t[1])
         let fstype = t[2].clone()
         let opts = t[3].clone()
-        let physical = if dir == "/" {
-            true
-        } else if fsname == "none" {
-            false
-        } else if fstype == "zfs" || fstype == "fuse.sshfs" || fstype == "bcachefs" {
-            true
-        } else if fsname.starts_with("/dev/") {
-            let tail = fsname[5..fsname.len()]
-            !(tail.starts_with("loop") || tail.starts_with("ram") || tail.starts_with("fd") || dir.starts_with("/bedrock/"))
+        if folders.len() > 0 {
+            let found = false
+            let fi: u64 = 0
+            while fi < folders.len() { if dir == folders[fi] { found = true }; fi += 1 }
+            if !found { continue }
         } else {
-            false
+            let physical = if dir == "/" {
+                true
+            } else if fsname == "none" {
+                false
+            } else if fstype == "zfs" || fstype == "fuse.sshfs" || fstype == "bcachefs" {
+                true
+            } else if fsname.starts_with("/dev/") {
+                let tail = fsname[5..fsname.len()]
+                !(tail.starts_with("loop") || tail.starts_with("ram") || tail.starts_with("fd") || dir.starts_with("/bedrock/"))
+            } else {
+                false
+            };
+            if !physical { continue }
         };
-        if !physical { continue }
-        // A second mount of the same device is a btrfs subvolume (or zfs dataset).
+        let hide_dir = false
+        let hp: u64 = 0
+        while hp < hide_folders.len() {
+            if disk_pattern_match(hide_folders[hp], dir) { hide_dir = true; break };
+            hp += 1
+        };
+        if hide_dir { continue };
+        let hide_fs_hit = false
+        let hf: u64 = 0
+        while hf < hide_fs.len() {
+            if fstype == hide_fs[hf] { hide_fs_hit = true; break };
+            hf += 1
+        };
+        if hide_fs_hit { continue };
         let subvolume = false
-        for s in seen {
-            if s == fsname { subvolume = true }
+        if fsname != "drvfs" {
+            if fstype == "zfs" {
+                let slash = try { fsname.find("/")? } catch { std.NotFound { .. } => fsname.len() }
+                if slash < fsname.len() {
+                    let prefix = fsname[0..slash].clone()
+                    let zi: u64 = 0
+                    while zi < seen_zfs.len() {
+                        if seen_zfs[zi].starts_with(prefix) { subvolume = true; break };
+                        zi += 1
+                    }
+                }
+            } else {
+                let si: u64 = 0
+                while si < seen.len() {
+                    if seen[si] == fsname { subvolume = true; break };
+                    si += 1
+                }
+            }
         };
-        if !subvolume { seen.push(fsname.clone()) }
-        let vol_type: u64 = if subvolume { 4 } else { 1 }
+        if !subvolume {
+            seen.push(fsname.clone())
+            if fstype == "zfs" { seen_zfs.push(fsname.clone()) }
+        };
+        let hidden = false
         let opt_tokens = opts.split(",")
         for o in opt_tokens {
-            if o == "x-gvfs-hide" || o == "hidden" { vol_type = 8 }
+            if o == "x-gvfs-hide" || o == "hidden" { hidden = true }
+        };
+        let vol_type: u64 = if hidden { 8 } else if subvolume { 4 } else { 1 }
+        for o in opts.split(",") {
             if o == "ro" { vol_type |= 16 }
         };
-        let (total, free, files_total, files_used) = statvfs_data(dir)
-        if total == 0 { vol_type |= 32 }
+        let (total, free, files_total, files_used) = if use_available { statvfs_avail_data(dir.clone()) } else { statvfs_data(dir.clone()) }
+        let mut_vol = vol_type
+        if total == 0 { mut_vol |= 32 }
         let btime = statx_btime_ms(dir)
         out.push(DiskData {
             mount_from: fsname,
@@ -103,7 +168,7 @@ pub fn detect_disks() -> Vec<DiskData> needs { std.sys.Fs, Native, std.mem.Arena
             files_total,
             files_used,
             create_time_ms: btime,
-            volume_type: vol_type,
+            volume_type: mut_vol,
         })
     };
     let idx: u64 = 1
@@ -406,85 +471,162 @@ fn parse_gateway_hex(hex: str) -> str {
     "${d0}.${d1}.${d2}.${d3}"
 }
 
-pub fn detect_localips() -> Vec<LocalIpData> needs { std.sys.Fs } {
-    let out: Vec<LocalIpData> = Vec.new()
+fn default_route_v4() -> str needs { std.sys.Fs } {
     let route = read_optional("/proc/net/route")
-    let iface = ""
-    let gateway = ""
-    let lines = route.lines()
-    let idx: u64 = 1
-    while idx < lines.len() {
-        let t = whitespace_tokens(lines[idx])
-        idx += 1
+    for line in route.lines() {
+        let t = whitespace_tokens(line)
         if t.len() >= 8 && t[1] == "00000000" && t[7] == "00000000" {
-            // flags field t[3] heuristics: default route has G flag bit 1 -> hex 0003 etc
-            let flags = read_hex_u64(t[3])
-            if (flags & 1) != 0 {
-                iface = t[0].clone()
-                gateway = parse_gateway_hex(t[2])
-            }
+            let flags = read_hex_u64(t[3].clone())
+            if (flags & 1) != 0 { return t[0].clone() }
         }
     };
-    if iface.len() == 0 { return out }
-    // find a local IPv4 on the gateway's subnet
-    let fib = read_optional("/proc/net/fib_trie")
-    let selected = ""
-    let prefix: u64 = 24
-    let gw_parts = gateway.split(".")
-    let gw_first = ""
-    let gw_second = ""
-    let gw_third = ""
-    if gw_parts.len() == 4 {
-        gw_first = gw_parts[0].clone()
-        gw_second = gw_parts[1].clone()
-        gw_third = gw_parts[2].clone()
-    };
-    let fib_lines = fib.lines()
-    let i: u64 = 0
-    while i < fib_lines.len() {
-        let line = fib_lines[i].trim()
-        i += 1
-        if !line.starts_with("|-- ") { continue }
-        let candidate = line[4..line.len()].trim()
-        let parts = candidate.split(".")
-        if parts.len() != 4 { continue }
-        if parts[0] == gw_first && parts[1] == gw_second && parts[2] == gw_third {
-            // next line tells whether host LOCAL
-            if i < fib_lines.len() {
-                let next = fib_lines[i].trim()
-                if next.contains("host LOCAL") {
-                    selected = candidate.clone()
-                    break
-                }
-            }
+    "".clone()
+}
+
+fn default_route_v6() -> str needs { std.sys.Fs } {
+    let route = read_optional("/proc/net/ipv6_route")
+    for line in route.lines() {
+        let t = whitespace_tokens(line)
+        if t.len() < 10 { continue }
+        if t[0] == "00000000000000000000000000000000" && t[1] == "00" && t[9] != "lo" {
+            let flags = read_hex_u64(t[8].clone())
+            if (flags & 0x200) == 0 { return t[9].clone() }
         }
     };
-    let ipv4 = if selected.len() > 0 { "${selected}/${prefix}" } else { "" }
-    let base = "/sys/class/net/${iface}"
-    let mac = read_trimmed("${base}/address")
-    let mtu_text = read_trimmed("${base}/mtu")
-    let mtu: i64 = if mtu_text.len() > 0 { (try { std.num.parse_u64(mtu_text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }).to_i64() } else { -1 }
-    let speed_text = read_trimmed("${base}/speed")
-    let speed: i64 = if speed_text.len() > 0 { (try { std.num.parse_u64(speed_text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }).to_i64() } else { -1 }
-    let flags_hex = read_trimmed("${base}/flags")
-    let flags_val = read_hex_u64(flags_hex)
-    let oper = read_trimmed("${base}/operstate")
-    let carrier = read_trimmed("${base}/carrier")
-    if oper == "up" { flags_val |= 64 }
-    if carrier == "1" || oper == "up" { flags_val |= 65536 }
-    let flags: Vec<str> = Vec.new()
-    let flag_bits: [(u64, str)] = [(1, "UP"), (2, "BROADCAST"), (4, "DEBUG"), (8, "LOOPBACK"), (16, "POINTOPOINT"), (32, "NOTRAILERS"), (64, "RUNNING"), (128, "NOARP"), (256, "PROMISC"), (512, "ALLMULTI"), (1024, "MASTER"), (2048, "SLAVE"), (4096, "MULTICAST"), (8192, "PORTSEL"), (16384, "AUTOMEDIA"), (32768, "DYNAMIC"), (65536, "LOWER_UP")]
-    for pair in flag_bits { if (flags_val & pair.0) != 0 { flags.push(pair.1.clone()) } };
-    out.push(LocalIpData {
-        name: iface,
-        ipv4,
-        ipv6: "",
-        mac,
-        default_route: "ipv4",
-        mtu,
-        speed,
-        flags: std.text.join(flags, ","),
-    })
+    "".clone()
+}
+
+fn parse_signed_iface_value(text: str) -> i64 {
+    if text.len() == 0 { return -1 }
+    if text.starts_with("-") {
+        let n = try { std.num.parse_u64(text[1..text.len()])? } catch { std.Malformed { .. } => return -1, std.Overflow { .. } => return -1 }
+        return -(n.to_i64())
+    };
+    try { std.num.parse_u64(text.clone())? } catch { std.Malformed { .. } => return -1, std.Overflow { .. } => return -1 }.to_i64()
+}
+
+priv fn detect_localips_cfg(default_route_only: bool, all_ips: bool, show_loop: bool, show_ipv4: bool, show_ipv6: bool, ipv6_type: str, show_mac: bool, show_mtu: bool, show_speed: bool, show_flags: bool, name_prefix: str) -> Vec<LocalIpData> needs { std.sys.Fs, Gio, std.mem.Arena } {
+    let out: Vec<LocalIpData> = Vec.new()
+    let default4 = default_route_v4()
+    let default6 = default_route_v6()
+    let v4text = ipv4_list()
+    let v6text = ipv6_list()
+    let names: Vec<str> = Vec.new()
+    for line in v4text.lines() {
+        let p = line.split("\t")
+        if p.len() < 2 { continue }
+        let iface = p[0].clone()
+        if iface == "lo" && !show_loop { continue };
+        if name_prefix.len() > 0 && !iface.starts_with(name_prefix) { continue };
+        let mut_found = false
+        let ni: u64 = 0
+        while ni < names.len() { if names[ni] == iface { mut_found = true; break }; ni += 1 }
+        if !mut_found { names.push(iface) }
+    };
+    for line in v6text.lines() {
+        let p = line.split("\t")
+        if p.len() < 4 { continue }
+        let iface = p[0].clone()
+        if iface == "lo" && !show_loop { continue };
+        if name_prefix.len() > 0 && !iface.starts_with(name_prefix) { continue };
+        let mut_found = false
+        let ni: u64 = 0
+        while ni < names.len() { if names[ni] == iface { mut_found = true; break }; ni += 1 }
+        if !mut_found { names.push(iface) }
+    };
+    for iface in names {
+        if default_route_only {
+            let allowed = (show_ipv4 && iface == default4) || (show_ipv6 && iface == default6)
+            if !allowed { continue }
+        };
+        let ipv4 = ""
+        if show_ipv4 && !(default_route_only && iface != default4) {
+            let mut_a4 = ""
+            for line in v4text.lines() {
+                let p = line.split("\t")
+                if p.len() < 2 || p[0] != iface { continue }
+                if mut_a4.len() == 0 { mut_a4 = p[1].clone() }
+                else if all_ips { mut_a4 = "${mut_a4},${p[1]}" }
+                else { break }
+            };
+            ipv4 = mut_a4
+        };
+        let ipv6 = ""
+        if show_ipv6 && !(default_route_only && iface != default6) {
+            let v6lines: Vec<(str, str, bool)> = Vec.new()
+            for line in v6text.lines() {
+                let p = line.split("\t")
+                if p.len() < 4 || p[0] != iface { continue }
+                v6lines.push((p[1].clone(), p[2].clone(), p[3] == "1"))
+            };
+            if all_ips {
+                let mut_all = ""
+                for ent in v6lines.clone() {
+                    if mut_all.len() == 0 { mut_all = ent.0.clone() }
+                    else { mut_all = "${mut_all},${ent.0}" }
+                };
+                ipv6 = mut_all
+            } else if ipv6_type == "auto" {
+                let selected = ""
+                let secondary = ""
+                for ent in v6lines.clone() {
+                    if ent.1 == "gua" && !ent.2 && selected.len() == 0 { selected = ent.0.clone() }
+                    else if ent.1 == "ula" && !ent.2 && secondary.len() == 0 { secondary = ent.0.clone() }
+                };
+                if selected.len() == 0 { selected = secondary };
+                if selected.len() == 0 && v6lines.len() > 0 { selected = v6lines[0].0.clone() };
+                ipv6 = selected
+            } else {
+                let mut_t = ""
+                for ent in v6lines.clone() {
+                    if ent.1 == ipv6_type && !ent.2 {
+                        if all_ips {
+                            if mut_t.len() == 0 { mut_t = ent.0.clone() } else { mut_t = "${mut_t},${ent.0}" }
+                        } else { mut_t = ent.0.clone(); break }
+                    }
+                };
+                ipv6 = mut_t
+            }
+        };
+        if ipv4.len() == 0 && ipv6.len() == 0 && !show_mac { continue };
+        let base = "/sys/class/net/${iface}"
+        let mut_mac = ""
+        if show_mac {
+            let mac0 = read_trimmed("${base}/address")
+            mut_mac = if mac0.len() > 0 { mac0 } else { "00:00:00:00:00:00".clone() }
+        };
+        let mtu: i64 = if show_mtu { parse_signed_iface_value(read_trimmed("${base}/mtu")) } else { -1 }
+        let speed: i64 = if show_speed { parse_signed_iface_value(read_trimmed("${base}/speed")) } else { -1 }
+        let mut_flags = ""
+        if show_flags {
+            let flags_val = read_hex_u64(read_trimmed("${base}/flags"))
+            let oper = read_trimmed("${base}/operstate")
+            let carrier = read_trimmed("${base}/carrier")
+            let fval = flags_val
+            let mut_lower = false
+            if oper == "up" || carrier == "1" { fval |= 64 }
+            if carrier == "1" || oper == "up" { fval |= 65536 }
+            let _ = mut_lower
+            let flag_bits: [(u64, str)] = [(1, "UP"), (2, "BROADCAST"), (4, "DEBUG"), (8, "LOOPBACK"), (16, "POINTOPOINT"), (64, "RUNNING"), (128, "NOARP"), (256, "PROMISC"), (512, "ALLMULTI"), (4096, "MULTICAST"), (1024, "MASTER"), (2048, "SLAVE"), (8192, "PORTSEL"), (16384, "AUTOMEDIA"), (32768, "DYNAMIC"), (65536, "LOWER_UP")]
+            let fl: Vec<str> = Vec.new()
+            for pair in flag_bits { if (fval & pair.0) != 0 { fl.push(pair.1.clone()) } };
+            mut_flags = std.text.join(fl, ",")
+        };
+        let dr = if show_ipv4 && iface == default4 && show_ipv6 && iface == default6 { "ipv4,ipv6".clone() }
+            else if show_ipv4 && iface == default4 { "ipv4".clone() }
+            else if show_ipv6 && iface == default6 { "ipv6".clone() }
+            else { "".clone() };
+        out.push(LocalIpData {
+            name: iface.clone(),
+            ipv4,
+            ipv6,
+            mac: mut_mac,
+            default_route: dr,
+            mtu,
+            speed,
+            flags: mut_flags,
+        })
+    };
     out
 }
 
@@ -565,77 +707,4 @@ pub fn detect_locale() -> str needs { std.sys.Env, std.sys.Fs } {
         }
     };
     "unknown"
-}
-
-
-pub fn detect_localips_all(all_ips: bool) -> Vec<LocalIpData> needs { std.sys.Fs, Gio, std.mem.Arena } {
-    let out: Vec<LocalIpData> = Vec.new()
-    let route = read_optional("/proc/net/route")
-    let default_iface = ""
-    for line in route.lines() {
-        let t = whitespace_tokens(line)
-        if t.len() >= 8 && t[1] == "00000000" && t[7] == "00000000" {
-            let flags = read_hex_u64(t[3])
-            if (flags & 1) != 0 { default_iface = t[0].clone() }
-        }
-    };
-    let list = ipv4_list()
-    let names: Vec<str> = Vec.new()
-    for line in list.lines() {
-        let p = line.split("\t")
-        if p.len() < 2 { continue }
-        let iface = p[0].clone()
-        if iface == "lo" { continue }
-        let found = false
-        for n in names { if n == iface { found = true } }
-        if !found { names.push(iface.clone()) }
-    };
-    // sort names alphabetically
-    let idx: u64 = 1
-    while idx < names.len() {
-        let cur = names[idx].clone()
-        let j = idx
-        while j > 0 && names[j - 1] > cur {
-            names[j] = names[j - 1].clone()
-            j -= 1
-        };
-        names[j] = cur
-        idx += 1
-    };
-    for iface in names {
-        let addrs = ""
-        for line in list.lines() {
-            let p = line.split("\t")
-            if p.len() >= 2 && p[0] == iface {
-                if addrs.len() == 0 { addrs = p[1].clone() }
-                else if all_ips { addrs = "${addrs},${p[1]}" }
-            }
-        };
-        let base = "/sys/class/net/${iface}"
-        let mac0 = read_trimmed("${base}/address")
-        let mac = if mac0.len() > 0 { mac0 } else { "00:00:00:00:00:00".clone() }
-        let mtu_text = read_trimmed("${base}/mtu")
-        let mtu: i64 = if mtu_text.len() > 0 { (try { std.num.parse_u64(mtu_text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }).to_i64() } else { -1 }
-        let speed_text = read_trimmed("${base}/speed")
-        let speed: i64 = if speed_text.len() > 0 { (try { std.num.parse_u64(speed_text)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }).to_i64() } else { -1 }
-        let flags_val = read_hex_u64(read_trimmed("${base}/flags"))
-        let oper = read_trimmed("${base}/operstate")
-        let carrier = read_trimmed("${base}/carrier")
-        if oper == "up" || carrier == "1" { flags_val |= 64 }
-        if carrier == "1" || oper == "up" { flags_val |= 65536 }
-        let flags: Vec<str> = Vec.new()
-        let flag_bits: [(u64, str)] = [(1, "UP"), (2, "BROADCAST"), (4, "DEBUG"), (8, "LOOPBACK"), (16, "POINTOPOINT"), (32, "NOTRAILERS"), (64, "RUNNING"), (128, "NOARP"), (256, "PROMISC"), (512, "ALLMULTI"), (1024, "MASTER"), (2048, "SLAVE"), (4096, "MULTICAST"), (8192, "PORTSEL"), (16384, "AUTOMEDIA"), (32768, "DYNAMIC"), (65536, "LOWER_UP")]
-        for pair in flag_bits { if (flags_val & pair.0) != 0 { flags.push(pair.1.clone()) } };
-        out.push(LocalIpData {
-            name: iface.clone(),
-            ipv4: addrs,
-            ipv6: "",
-            mac,
-            default_route: if iface == default_iface { "ipv4".clone() } else { "".clone() },
-            mtu,
-            speed,
-            flags: std.text.join(flags, ","),
-        })
-    };
-    out
 }

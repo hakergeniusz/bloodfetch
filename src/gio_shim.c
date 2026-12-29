@@ -2,7 +2,14 @@
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <lua.h>
+#include <lauxlib.h>
+#include <lualib.h>
 
 typedef int gint;
 typedef unsigned int guint;
@@ -218,6 +225,78 @@ int bf_format_local_time(long long epoch_secs, int full, char *out, unsigned lon
     if (len >= cap) len = cap - 1;
     memcpy(out, buf, len);
     out[len] = 0;
+    return 1;
+}
+
+int bf_time_age(unsigned long long birth_ms, unsigned long long now_ms, char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    unsigned int years = 0, days = 0;
+    double frac = 0.0;
+    if (birth_ms != 0 && now_ms >= birth_ms) {
+        time_t birth_s = (time_t)(birth_ms / 1000);
+        struct tm birth_tm;
+        if (localtime_r(&birth_s, &birth_tm)) {
+            time_t now_s = (time_t)(now_ms / 1000);
+            struct tm now_tm;
+            if (localtime_r(&now_s, &now_tm)) {
+                years = (unsigned int)(now_tm.tm_year - birth_tm.tm_year);
+                if (now_tm.tm_yday < birth_tm.tm_yday) years--;
+                struct tm b2 = birth_tm;
+                b2.tm_year += (int)years;
+                time_t b2_s = mktime(&b2);
+                long long diff_s = (long long)now_s - (long long)b2_s;
+                if (diff_s < 0) diff_s = 0;
+                days = (unsigned int)(diff_s / 86400);
+                struct tm b3 = b2;
+                b3.tm_year += 1;
+                time_t b3_s = mktime(&b3);
+                long long denom = (long long)b3_s - (long long)b2_s;
+                frac = denom > 0 ? ((double)diff_s / (double)denom + years) : (double)years;
+            }
+        }
+    }
+    snprintf(out, cap, "%u\t%u\t%.10f", years, days, frac);
+    return 1;
+}
+
+#include <locale.h>
+int bf_datetime_fields(char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    static int locale_done = 0;
+    if (!locale_done) { setlocale(LC_TIME, ""); locale_done = 1; }
+    time_t t = time(NULL);
+    struct tm tmv;
+    if (!localtime_r(&t, &tmv)) return 0;
+    char month_pretty[16], month_name[64], month_short[64], weekday[64], weekday_short[64];
+    char hour_pretty[16], hour12_pretty[16], minute_pretty[16], second_pretty[16];
+    char offset[32], tzname_buf[64], day_pretty[16], ampm[32];
+    strftime(month_pretty, sizeof(month_pretty), "%m", &tmv);
+    strftime(month_name, sizeof(month_name), "%B", &tmv);
+    strftime(month_short, sizeof(month_short), "%b", &tmv);
+    strftime(weekday, sizeof(weekday), "%A", &tmv);
+    strftime(weekday_short, sizeof(weekday_short), "%a", &tmv);
+    strftime(hour_pretty, sizeof(hour_pretty), "%H", &tmv);
+    strftime(hour12_pretty, sizeof(hour12_pretty), "%I", &tmv);
+    strftime(minute_pretty, sizeof(minute_pretty), "%M", &tmv);
+    strftime(second_pretty, sizeof(second_pretty), "%S", &tmv);
+    strftime(offset, sizeof(offset), "%z", &tmv);
+    strftime(tzname_buf, sizeof(tzname_buf), "%Z", &tmv);
+    strftime(day_pretty, sizeof(day_pretty), "%d", &tmv);
+    strftime(ampm, sizeof(ampm), "%p", &tmv);
+    unsigned year = (unsigned)(tmv.tm_year + 1900);
+    unsigned hour = (unsigned)tmv.tm_hour;
+    unsigned hour12 = hour % 12 ? hour % 12 : 12;
+    snprintf(out, cap,
+             "%u\t%02u\t%u\t%s\t%s\t%s\t%u\t%s\t%s\t%u\t%u\t%u\t%u\t%s\t%u\t%s\t%u\t%s\t%u\t%s\t%s\t%s\t%s\t%s",
+             year, year % 100, (unsigned)(tmv.tm_mon + 1), month_pretty, month_name, month_short,
+             (unsigned)(tmv.tm_yday / 7 + 1), weekday, weekday_short,
+             (unsigned)(tmv.tm_yday + 1), (unsigned)tmv.tm_mday,
+             tmv.tm_wday == 0 ? 7u : (unsigned)tmv.tm_wday,
+             hour, hour_pretty, hour12, hour12_pretty,
+             (unsigned)tmv.tm_min, minute_pretty, (unsigned)tmv.tm_sec, second_pretty,
+             offset, tzname_buf, day_pretty, ampm);
     return 1;
 }
 
@@ -1546,7 +1625,7 @@ int bf_brightness_info(char *out, unsigned long cap) {
 
 /* ---- command module runner: merged stdout+stderr ---- */
 #include <sys/wait.h>
-int bf_run_command(const char *shell, const char *param, const char *text, char *out, unsigned long cap) {
+int bf_run_command_stream(const char *shell, const char *param, const char *text, int stream, char *out, unsigned long cap) {
     if (!out || cap == 0) return 127;
     out[0] = 0;
     if (!shell || !text) return 127;
@@ -1556,9 +1635,16 @@ int bf_run_command(const char *shell, const char *param, const char *text, char 
     if (pid < 0) { close(fds[0]); close(fds[1]); return 127; }
     if (pid == 0) {
         close(fds[0]);
-        dup2(fds[1], 1);
-        dup2(fds[1], 2);
+        if (stream == 0 || stream == 2) dup2(fds[1], 1);
+        else { int dn = open("/dev/null", O_WRONLY); if (dn >= 0) { dup2(dn, 1); close(dn); } }
+        if (stream == 1 || stream == 2) dup2(fds[1], 2);
+        else { int dn = open("/dev/null", O_WRONLY); if (dn >= 0) { dup2(dn, 2); close(dn); } }
         close(fds[1]);
+        const char *lang = getenv("LANG");
+        if (lang && lang[0]) {
+            int keep = (strcasecmp(lang, "C") == 0) || (strncasecmp(lang, "C.", 2) == 0) || (strncasecmp(lang, "en_US", 5) == 0);
+            if (!keep) setenv("LANG", "C.UTF-8", 1);
+        }
         if (param && param[0]) {
             char *argv[4];
             argv[0] = (char *)shell; argv[1] = (char *)param; argv[2] = (char *)text; argv[3] = NULL;
@@ -1578,7 +1664,6 @@ int bf_run_command(const char *shell, const char *param, const char *text, char 
         used += (size_t)n;
     }
     out[used] = 0;
-    /* drain any remaining output if cap was reached, to avoid child SIGPIPE/hang */
     char drain[1024];
     while (read(fds[0], drain, sizeof(drain)) > 0) {}
     close(fds[0]);
@@ -1587,6 +1672,7 @@ int bf_run_command(const char *shell, const char *param, const char *text, char 
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     return 127;
 }
+
 
 #include "help_data.inc"
 int bf_help_raw(char *out, unsigned long cap) {
@@ -1757,6 +1843,72 @@ int bf_ipv4_list(char *out, unsigned long cap) {
             while (m & 0x80000000u) { prefix++; m <<= 1; }
         }
         int n = snprintf(out + used, cap - used, "%s\t%s/%d\n", ifa->ifa_name, ip, prefix);
+        if (n > 0 && used + (size_t)n < cap) used += (size_t)n; else break;
+    }
+    freeifaddrs(ifas);
+    return 1;
+}
+
+int bf_ipv6_list(char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    struct in6_addr valid[128];
+    int valid_count = 0;
+    FILE *f = fopen("/proc/net/if_inet6", "r");
+    if (f) {
+        char line[256];
+        while (fgets(line, sizeof(line), f) && valid_count < 128) {
+            char hex[64];
+            unsigned int ifidx = 0, prefix = 0, scope = 0, flags = 0;
+            char name[64];
+            if (sscanf(line, "%63s %x %x %x %x %63s", hex, &ifidx, &prefix, &scope, &flags, name) != 6) continue;
+            if (strlen(hex) < 32) continue;
+            struct in6_addr a;
+            int ok = 1;
+            for (int i = 0; i < 16; i++) {
+                unsigned int byte = 0;
+                if (sscanf(hex + i * 2, "%2x", &byte) != 1) { ok = 0; break; }
+                a.s6_addr[i] = (unsigned char)byte;
+            }
+            if (!ok) continue;
+            int global = (a.s6_addr[0] & 0xE0) == 0x20;
+            int ula = (a.s6_addr[0] & 0xFE) == 0xFC;
+            if ((!global && !ula) || (flags & (0x01u | 0x04u | 0x08u | 0x20u | 0x40u))) continue;
+            valid[valid_count++] = a;
+        }
+        fclose(f);
+    }
+    struct ifaddrs *ifas = NULL;
+    if (getifaddrs(&ifas) != 0 || !ifas) return 0;
+    size_t used = 0;
+    for (struct ifaddrs *ifa = ifas; ifa; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET6) continue;
+        if (!(ifa->ifa_flags & IFF_RUNNING)) continue;
+        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)ifa->ifa_addr;
+        char ip[INET6_ADDRSTRLEN];
+        if (!inet_ntop(AF_INET6, &sin6->sin6_addr, ip, sizeof(ip))) continue;
+        int prefix = 0;
+        if (ifa->ifa_netmask) {
+            struct sockaddr_in6 *mask = (struct sockaddr_in6 *)ifa->ifa_netmask;
+            const unsigned char *m = mask->sin6_addr.s6_addr;
+            for (int i = 0; i < 16; i++) {
+                unsigned char b = m[i];
+                while (b & 0x80) { prefix++; b <<= 1; }
+            }
+        }
+        const char *type = "unknown";
+        int secondary = 0;
+        unsigned char b0 = sin6->sin6_addr.s6_addr[0];
+        if ((b0 & 0xFE) == 0xFC) type = "ula";
+        else if ((b0 & 0xE0) == 0x20) type = "gua";
+        else if (b0 == 0xfe && (sin6->sin6_addr.s6_addr[1] & 0xc0) == 0x80) type = "lla";
+        if (strcmp(type, "unknown") != 0) {
+            secondary = 1;
+            for (int i = 0; i < valid_count; i++) {
+                if (memcmp(valid[i].s6_addr, sin6->sin6_addr.s6_addr, 16) == 0) { secondary = 0; break; }
+            }
+        }
+        int n = snprintf(out + used, cap - used, "%s\t%s/%d\t%s\t%d\n", ifa->ifa_name, ip, prefix, type, secondary);
         if (n > 0 && used + (size_t)n < cap) used += (size_t)n; else break;
     }
     freeifaddrs(ifas);
@@ -3737,4 +3889,1107 @@ void bf_output_text(const char *text, unsigned long len) {
         bf_write_all(1, p + i, 1);
         i++;
     }
+}
+
+/* ---- NVIDIA NVML GPU info (driverSpecific / temp) ---- */
+typedef struct { unsigned long long total; unsigned long long free; unsigned long long used; } bf_nvml_memory_t;
+typedef struct { unsigned int gpu; unsigned int memory; } bf_nvml_util_t;
+int bf_nvidia_gpu_info(int index, char *out, unsigned long cap) {
+    if (!out || cap == 0 || index < 0) return 0;
+    out[0] = 0;
+    void *h = dlopen("libnvidia-ml.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (!h) h = dlopen("libnvidia-ml.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!h) return 0;
+    int (*p_init)(void) = (int (*)(void))dlsym(h, "nvmlInit_v2");
+    if (!p_init) p_init = (int (*)(void))dlsym(h, "nvmlInit");
+    int (*p_handle)(unsigned, void **) = (int (*)(unsigned, void **))dlsym(h, "nvmlDeviceGetHandleByIndex_v2");
+    if (!p_handle) p_handle = (int (*)(unsigned, void **))dlsym(h, "nvmlDeviceGetHandleByIndex");
+    int (*p_temp)(void *, unsigned, unsigned *) = (int (*)(void *, unsigned, unsigned *))dlsym(h, "nvmlDeviceGetTemperature");
+    int (*p_mem)(void *, bf_nvml_memory_t *) = (int (*)(void *, bf_nvml_memory_t *))dlsym(h, "nvmlDeviceGetMemoryInfo");
+    int (*p_cores)(void *, unsigned *) = (int (*)(void *, unsigned *))dlsym(h, "nvmlDeviceGetNumGpuCores");
+    int (*p_util)(void *, bf_nvml_util_t *) = (int (*)(void *, bf_nvml_util_t *))dlsym(h, "nvmlDeviceGetUtilizationRates");
+    int (*p_maxclk)(void *, unsigned, unsigned *) = (int (*)(void *, unsigned, unsigned *))dlsym(h, "nvmlDeviceGetMaxClockInfo");
+    int (*p_clk)(void *, unsigned, unsigned *) = (int (*)(void *, unsigned, unsigned *))dlsym(h, "nvmlDeviceGetClockInfo");
+    int (*p_index)(void *, unsigned *) = (int (*)(void *, unsigned *))dlsym(h, "nvmlDeviceGetIndex");
+    int (*p_maxgen)(void *, unsigned *) = (int (*)(void *, unsigned *))dlsym(h, "nvmlDeviceGetMaxPcieLinkGeneration");
+    int (*p_maxlanes)(void *, unsigned *) = (int (*)(void *, unsigned *))dlsym(h, "nvmlDeviceGetMaxPcieLinkWidth");
+    int (*p_curgen)(void *, unsigned *) = (int (*)(void *, unsigned *))dlsym(h, "nvmlDeviceGetCurrPcieLinkGeneration");
+    int (*p_curlanes)(void *, unsigned *) = (int (*)(void *, unsigned *))dlsym(h, "nvmlDeviceGetCurrPcieLinkWidth");
+    if (!p_init || !p_handle) { dlclose(h); return 0; }
+    if (p_init() != 0) { dlclose(h); return 0; }
+    void *dev = NULL;
+    if (p_handle((unsigned)index, &dev) != 0 || !dev) { dlclose(h); return 0; }
+    unsigned temp = 0, cores = 0, freq = 0, cur = 0;
+    unsigned gpu_index = 0, maxgen = 0, maxlanes = 0, curgen = 0, curlanes = 0;
+    bf_nvml_memory_t mem = {0,0,0};
+    bf_nvml_util_t util = {0,0};
+    if (p_temp) p_temp(dev, 0, &temp);
+    int (*p_mem2)(void *, void *) = (int (*)(void *, void *))dlsym(h, "nvmlDeviceGetMemoryInfo_v2");
+    if (p_mem2) {
+        struct { unsigned int version; unsigned long long total, reserved, free, used; } m2;
+        memset(&m2, 0, sizeof(m2));
+        m2.version = (unsigned int)(sizeof(m2) | (2U << 24U));
+        if (p_mem2(dev, &m2) == 0) {
+            mem.total = m2.used + m2.free;
+            mem.free = m2.free;
+            mem.used = m2.used;
+        } else if (p_mem) p_mem(dev, &mem);
+    } else if (p_mem) p_mem(dev, &mem);
+    if (p_cores) p_cores(dev, &cores);
+    if (p_util) p_util(dev, &util);
+    if (p_maxclk) p_maxclk(dev, 1, &freq);
+    if (freq == 0 && p_clk) p_clk(dev, 1, &cur), freq = cur;
+    if (p_index) p_index(dev, &gpu_index);
+    if (p_maxgen) p_maxgen(dev, &maxgen);
+    if (p_maxlanes) p_maxlanes(dev, &maxlanes);
+    if (p_curgen) p_curgen(dev, &curgen);
+    if (p_curlanes) p_curlanes(dev, &curlanes);
+    snprintf(out, cap, "%u %llu %llu %u %u %u %u %u %u %u %u", temp,
+             (unsigned long long)mem.total, (unsigned long long)mem.used,
+             cores, util.gpu, freq, gpu_index, maxgen, maxlanes, curgen, curlanes);
+    dlclose(h);
+    return 1;
+}
+
+
+int bf_format_freq(unsigned int mhz, int ndigits, int space, char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    if (mhz == 0) { out[0] = 0; return 0; }
+    if (ndigits < 0) {
+        snprintf(out, cap, "%u%sMHz", mhz, space ? " " : "");
+        return 1;
+    }
+    snprintf(out, cap, "%.*f%sGHz", ndigits, (double)mhz / 1000.0, space ? " " : "");
+    return 1;
+}
+
+/* ---- OpenGL / GLX / EGL detection parity ---- */
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <X11/Xlib.h>
+#include <GL/gl.h>
+#include <GL/glx.h>
+
+#ifndef GL_SHADING_LANGUAGE_VERSION
+#define GL_SHADING_LANGUAGE_VERSION 0x8B8C
+#endif
+
+static void *bf_dl_first(const char *a, const char *b) {
+    void *h = dlopen(a, RTLD_LAZY | RTLD_LOCAL);
+    if (!h && b) h = dlopen(b, RTLD_LAZY | RTLD_LOCAL);
+    return h;
+}
+
+static int bf_opengl_emit_err(char *out, unsigned long cap, const char *msg) {
+    if (!out || cap == 0) return 0;
+    snprintf(out, cap, "E\t%s", msg ? msg : "");
+    return 1;
+}
+
+static int bf_opengl_emit_ok(char *out, unsigned long cap, const char *ver, const char *rend, const char *vend, const char *slv, const char *lib) {
+    if (!out || cap == 0) return 0;
+    snprintf(out, cap, "O\t%s\t%s\t%s\t%s\t%s",
+             ver ? ver : "", rend ? rend : "", vend ? vend : "", slv ? slv : "", lib ? lib : "");
+    return 1;
+}
+
+typedef const GLubyte *(*bf_glgetstring_fn)(GLenum);
+typedef EGLDisplay (*bf_egl_getdisplay_fn)(EGLNativeDisplayType);
+typedef EGLDisplay (*bf_egl_getplatformdisplay_fn)(EGLenum, void *, const EGLint *);
+typedef EGLBoolean (*bf_egl_initialize_fn)(EGLDisplay, EGLint *, EGLint *);
+typedef EGLBoolean (*bf_egl_bindapi_fn)(EGLenum);
+typedef EGLBoolean (*bf_egl_getconfigs_fn)(EGLDisplay, EGLConfig *, EGLint, EGLint *);
+typedef EGLSurface (*bf_egl_createpbuffer_fn)(EGLDisplay, EGLConfig, const EGLint *);
+typedef EGLContext (*bf_egl_createcontext_fn)(EGLDisplay, EGLConfig, EGLContext, const EGLint *);
+typedef EGLBoolean (*bf_egl_makecurrent_fn)(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
+typedef EGLBoolean (*bf_egl_destroycontext_fn)(EGLDisplay, EGLContext);
+typedef EGLBoolean (*bf_egl_destroysurface_fn)(EGLDisplay, EGLSurface);
+typedef EGLBoolean (*bf_egl_terminate_fn)(EGLDisplay);
+typedef const char *(*bf_egl_querystring_fn)(EGLDisplay, EGLint);
+typedef void *(*bf_egl_getproc_fn)(const char *);
+
+static int bf_detect_opengl_egl(char *out, unsigned long cap) {
+    void *h = bf_dl_first("libEGL.so", "libEGL.so.1");
+    if (!h) return bf_opengl_emit_err(out, cap, "dlopen(libEGL.so) failed");
+    bf_egl_getproc_fn p_getproc = (bf_egl_getproc_fn)dlsym(h, "eglGetProcAddress");
+    bf_egl_querystring_fn p_query = (bf_egl_querystring_fn)dlsym(h, "eglQueryString");
+    bf_egl_initialize_fn p_init = (bf_egl_initialize_fn)dlsym(h, "eglInitialize");
+    bf_egl_bindapi_fn p_bind = (bf_egl_bindapi_fn)dlsym(h, "eglBindAPI");
+    bf_egl_getconfigs_fn p_configs = (bf_egl_getconfigs_fn)dlsym(h, "eglGetConfigs");
+    bf_egl_createpbuffer_fn p_pbuf = (bf_egl_createpbuffer_fn)dlsym(h, "eglCreatePbufferSurface");
+    bf_egl_createcontext_fn p_ctx = (bf_egl_createcontext_fn)dlsym(h, "eglCreateContext");
+    bf_egl_makecurrent_fn p_make = (bf_egl_makecurrent_fn)dlsym(h, "eglMakeCurrent");
+    bf_egl_destroycontext_fn p_dctx = (bf_egl_destroycontext_fn)dlsym(h, "eglDestroyContext");
+    bf_egl_destroysurface_fn p_dsurf = (bf_egl_destroysurface_fn)dlsym(h, "eglDestroySurface");
+    bf_egl_terminate_fn p_term = (bf_egl_terminate_fn)dlsym(h, "eglTerminate");
+    bf_egl_getdisplay_fn p_getdisplay = (bf_egl_getdisplay_fn)dlsym(h, "eglGetDisplay");
+    if (!p_getproc) { dlclose(h); return bf_opengl_emit_err(out, cap, "dlsym eglGetProcAddress failed"); }
+    if (!p_query || !p_init || !p_bind || !p_configs || !p_pbuf || !p_ctx || !p_make || !p_dctx || !p_dsurf || !p_term || !p_getdisplay) {
+        dlclose(h); return bf_opengl_emit_err(out, cap, "dlsym egl symbol failed");
+    }
+    bf_glgetstring_fn p_glget = (bf_glgetstring_fn)p_getproc("glGetString");
+    if (!p_glget) { dlclose(h); return bf_opengl_emit_err(out, cap, "eglGetProcAddress(glGetString) returned nullptr"); }
+    EGLDisplay display = EGL_NO_DISPLAY;
+    bf_egl_getplatformdisplay_fn p_platform = (bf_egl_getplatformdisplay_fn)p_getproc("eglGetPlatformDisplay");
+    if (!p_platform) p_platform = (bf_egl_getplatformdisplay_fn)p_getproc("eglGetPlatformDisplayEXT");
+    if (p_platform) display = p_platform(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
+    if (display == EGL_NO_DISPLAY) {
+        display = p_getdisplay(EGL_DEFAULT_DISPLAY);
+        if (display == EGL_NO_DISPLAY) { dlclose(h); return bf_opengl_emit_err(out, cap, "eglGetDisplay returned EGL_NO_DISPLAY"); }
+    }
+    EGLint major = 0, minor = 0;
+    if (p_init(display, &major, &minor) != EGL_TRUE) { dlclose(h); return bf_opengl_emit_err(out, cap, "eglInitialize returned EGL_FALSE"); }
+    EGLBoolean bound = p_bind(EGL_OPENGL_API);
+    int gles = (bound != EGL_TRUE);
+    EGLConfig config = NULL;
+    EGLint config_count = 0;
+    p_configs(display, &config, 1, &config_count);
+    if (config_count == 0) { p_term(display); dlclose(h); return bf_opengl_emit_err(out, cap, "eglGetConfigs returned 0 configs"); }
+    EGLint pb_attr[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
+    EGLSurface surface = p_pbuf(display, config, pb_attr);
+    if (surface == EGL_NO_SURFACE) { p_term(display); dlclose(h); return bf_opengl_emit_err(out, cap, "eglCreatePbufferSurface returned EGL_NO_SURFACE"); }
+    EGLint ctx_attr_gl[] = { EGL_CONTEXT_CLIENT_VERSION, gles ? 2 : 1, EGL_NONE };
+    EGLContext ctx = p_ctx(display, config, EGL_NO_CONTEXT, ctx_attr_gl);
+    if (ctx == EGL_NO_CONTEXT && gles) {
+        EGLint ctx_attr_none[] = { EGL_NONE };
+        ctx = p_ctx(display, config, EGL_NO_CONTEXT, ctx_attr_none);
+    }
+    if (ctx == EGL_NO_CONTEXT) { p_dsurf(display, surface); p_term(display); dlclose(h); return bf_opengl_emit_err(out, cap, "eglCreateContext returned EGL_NO_CONTEXT"); }
+    if (p_make(display, surface, surface, ctx) != EGL_TRUE) {
+        p_dctx(display, ctx); p_dsurf(display, surface); p_term(display); dlclose(h);
+        return bf_opengl_emit_err(out, cap, "eglMakeCurrent returned EGL_FALSE");
+    }
+    const char *ver = (const char *)p_glget(GL_VERSION);
+    const char *rend = (const char *)p_glget(GL_RENDERER);
+    const char *vend = (const char *)p_glget(GL_VENDOR);
+    const char *slv = (const char *)p_glget(GL_SHADING_LANGUAGE_VERSION);
+    const char *egl_ver = p_query(display, EGL_VERSION);
+    char lib[128];
+    snprintf(lib, sizeof(lib), "EGL %s", egl_ver ? egl_ver : "");
+    int ok = bf_opengl_emit_ok(out, cap, ver, rend, vend, slv, lib);
+    p_make(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    p_dctx(display, ctx);
+    p_dsurf(display, surface);
+    p_term(display);
+    dlclose(h);
+    return ok;
+}
+
+typedef Display *(*bf_xopendisplay_fn)(const char *);
+typedef int (*bf_xdefaultscreen_fn)(Display *);
+typedef Window (*bf_xrootwindow_fn)(Display *, int);
+typedef Pixmap (*bf_xcreatepixmap_fn)(Display *, Drawable, unsigned int, unsigned int, unsigned int);
+typedef int (*bf_xfreepixmap_fn)(Display *, Pixmap);
+typedef int (*bf_xclosedisplay_fn)(Display *);
+typedef int (*bf_xfree_fn)(void *);
+typedef XVisualInfo *(*bf_glxchoosevisual_fn)(Display *, int, int *);
+typedef GLXPixmap (*bf_glxcreateglxpixmap_fn)(Display *, XVisualInfo *, Pixmap);
+typedef GLXContext (*bf_glxcreatecontext_fn)(Display *, XVisualInfo *, GLXContext, Bool);
+typedef Bool (*bf_glxmakecurrent_fn)(Display *, GLXDrawable, GLXContext);
+typedef void (*bf_glxdestroycontext_fn)(Display *, GLXContext);
+typedef void (*bf_glxdestroyglxpixmap_fn)(Display *, GLXPixmap);
+typedef Bool (*bf_glxqueryversion_fn)(Display *, int *, int *);
+typedef void (*(*bf_glxgetprocaddress_fn)(const GLubyte *))(void);
+
+static int bf_detect_opengl_glx(char *out, unsigned long cap) {
+    void *h = bf_dl_first("libGLX.so", "libGLX.so.0");
+    if (!h) return bf_opengl_emit_err(out, cap, "dlopen(libGLX.so) failed");
+    void *hx = bf_dl_first("libX11.so.6", "libX11.so");
+    bf_glxgetprocaddress_fn p_getproc = (bf_glxgetprocaddress_fn)dlsym(h, "glXGetProcAddress");
+    if (!p_getproc) p_getproc = (bf_glxgetprocaddress_fn)dlsym(h, "glXGetProcAddressARB");
+    bf_glxqueryversion_fn p_qver = (bf_glxqueryversion_fn)dlsym(h, "glXQueryVersion");
+    bf_glxchoosevisual_fn p_choose = (bf_glxchoosevisual_fn)dlsym(h, "glXChooseVisual");
+    bf_glxcreateglxpixmap_fn p_cglxpix = (bf_glxcreateglxpixmap_fn)dlsym(h, "glXCreateGLXPixmap");
+    bf_glxcreatecontext_fn p_cctx = (bf_glxcreatecontext_fn)dlsym(h, "glXCreateContext");
+    bf_glxmakecurrent_fn p_make = (bf_glxmakecurrent_fn)dlsym(h, "glXMakeCurrent");
+    bf_glxdestroycontext_fn p_dctx = (bf_glxdestroycontext_fn)dlsym(h, "glXDestroyContext");
+    bf_glxdestroyglxpixmap_fn p_dglxpix = (bf_glxdestroyglxpixmap_fn)dlsym(h, "glXDestroyGLXPixmap");
+    bf_xopendisplay_fn p_open = (bf_xopendisplay_fn)dlsym(h, "XOpenDisplay");
+    bf_xdefaultscreen_fn p_defscreen = (bf_xdefaultscreen_fn)dlsym(h, "XDefaultScreen");
+    bf_xrootwindow_fn p_root = (bf_xrootwindow_fn)dlsym(h, "XRootWindow");
+    bf_xcreatepixmap_fn p_createpix = (bf_xcreatepixmap_fn)dlsym(h, "XCreatePixmap");
+    bf_xfreepixmap_fn p_freepix = (bf_xfreepixmap_fn)dlsym(h, "XFreePixmap");
+    bf_xclosedisplay_fn p_close = (bf_xclosedisplay_fn)dlsym(h, "XCloseDisplay");
+    bf_xfree_fn p_xfree = (bf_xfree_fn)dlsym(h, "XFree");
+    if (!p_open && hx) {
+        p_open = (bf_xopendisplay_fn)dlsym(hx, "XOpenDisplay");
+        p_defscreen = (bf_xdefaultscreen_fn)dlsym(hx, "XDefaultScreen");
+        p_root = (bf_xrootwindow_fn)dlsym(hx, "XRootWindow");
+        p_createpix = (bf_xcreatepixmap_fn)dlsym(hx, "XCreatePixmap");
+        p_freepix = (bf_xfreepixmap_fn)dlsym(hx, "XFreePixmap");
+        p_close = (bf_xclosedisplay_fn)dlsym(hx, "XCloseDisplay");
+        p_xfree = (bf_xfree_fn)dlsym(hx, "XFree");
+    }
+    if (!p_getproc || !p_qver || !p_choose || !p_cglxpix || !p_cctx || !p_make || !p_dctx || !p_dglxpix || !p_open || !p_defscreen || !p_root || !p_createpix || !p_freepix || !p_close || !p_xfree) {
+        if (hx) dlclose(hx);
+        dlclose(h);
+        return bf_opengl_emit_err(out, cap, "dlsym glx symbol failed");
+    }
+    bf_glgetstring_fn p_glget = (bf_glgetstring_fn)p_getproc((const GLubyte *)"glGetString");
+    if (!p_glget) {
+        if (hx) dlclose(hx);
+        dlclose(h);
+        return bf_opengl_emit_err(out, cap, "glXGetProcAddress(glGetString) returned nullptr");
+    }
+    Display *display = p_open(NULL);
+    if (!display) {
+        if (hx) dlclose(hx);
+        dlclose(h);
+        return bf_opengl_emit_err(out, cap, "XOpenDisplay returned nullptr");
+    }
+    int screen = p_defscreen(display);
+    Window root = p_root(display, screen);
+    int attrs[] = { None };
+    XVisualInfo *vi = p_choose(display, screen, attrs);
+    if (!vi) {
+        p_close(display);
+        if (hx) dlclose(hx);
+        dlclose(h);
+        return bf_opengl_emit_err(out, cap, "glXChooseVisual returned nullptr");
+    }
+    Pixmap pix = p_createpix(display, root, 1, 1, (unsigned int)vi->depth);
+    if (pix == None) {
+        p_xfree(vi); p_close(display);
+        if (hx) dlclose(hx);
+        dlclose(h);
+        return bf_opengl_emit_err(out, cap, "XCreatePixmap returned None");
+    }
+    GLXPixmap glxpix = p_cglxpix(display, vi, pix);
+    if (glxpix == None) {
+        p_freepix(display, pix); p_xfree(vi); p_close(display);
+        if (hx) dlclose(hx);
+        dlclose(h);
+        return bf_opengl_emit_err(out, cap, "glXCreateGLXPixmap returned None");
+    }
+    GLXContext ctx = p_cctx(display, vi, NULL, True);
+    if (!ctx) {
+        p_dglxpix(display, glxpix); p_freepix(display, pix); p_xfree(vi); p_close(display);
+        if (hx) dlclose(hx);
+        dlclose(h);
+        return bf_opengl_emit_err(out, cap, "glXCreateContext returned nullptr");
+    }
+    int rc = 0;
+    int err = 0;
+    if (p_make(display, glxpix, ctx) != True) {
+        err = 1;
+        rc = bf_opengl_emit_err(out, cap, "glXMakeCurrent returned False");
+    } else {
+        const char *ver = (const char *)p_glget(GL_VERSION);
+        const char *rend = (const char *)p_glget(GL_RENDERER);
+        const char *vend = (const char *)p_glget(GL_VENDOR);
+        const char *slv = (const char *)p_glget(GL_SHADING_LANGUAGE_VERSION);
+        int maj = 0, min = 0;
+        char lib[64];
+        if (p_qver(display, &maj, &min)) snprintf(lib, sizeof(lib), "GLX %d.%d", maj, min);
+        else snprintf(lib, sizeof(lib), "GLX");
+        rc = bf_opengl_emit_ok(out, cap, ver, rend, vend, slv, lib);
+    }
+    (void)err;
+    p_dctx(display, ctx);
+    p_dglxpix(display, glxpix);
+    p_freepix(display, pix);
+    p_xfree(vi);
+    p_close(display);
+    if (hx) dlclose(hx);
+    dlclose(h);
+    return rc;
+}
+
+static int bf_suppress_fd2(void) {
+    int saved = dup(2);
+    int devnull = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    if (saved >= 0 && devnull >= 0) dup2(devnull, 2);
+    if (devnull >= 0) close(devnull);
+    return saved;
+}
+static void bf_restore_fd2(int saved) {
+    if (saved >= 0) { dup2(saved, 2); close(saved); }
+}
+
+int bf_opengl_info(const char *library, char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    const char *lib = library ? library : "auto";
+    int saved = bf_suppress_fd2();
+    int r = 0;
+    if (strcmp(lib, "egl") == 0) r = bf_detect_opengl_egl(out, cap);
+    else if (strcmp(lib, "glx") == 0) r = bf_detect_opengl_glx(out, cap);
+    else {
+        char tmp[4096];
+        tmp[0] = 0;
+        r = bf_detect_opengl_egl(tmp, sizeof(tmp));
+        if (tmp[0] == 'O') snprintf(out, cap, "%s", tmp);
+        else r = bf_detect_opengl_glx(out, cap);
+    }
+    bf_restore_fd2(saved);
+    return r;
+}
+
+static int bf_egl_normalize_vendor(const char *name, char *out, size_t cap) {
+    if (name && strstr(name, "Apple")) { snprintf(out, cap, "Apple"); return 1; }
+    if (name && strstr(name, "Intel")) { snprintf(out, cap, "Intel"); return 1; }
+    if (name && (strstr(name, "AMD") || strstr(name, "ATI"))) { snprintf(out, cap, "AMD"); return 1; }
+    if (name && strstr(name, "NVIDIA")) { snprintf(out, cap, "NVIDIA"); return 1; }
+    if (name && strstr(name, "MTT")) { snprintf(out, cap, "Moore Threads"); return 1; }
+    return 0;
+}
+
+int bf_egl_ext_info(char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    int saved = bf_suppress_fd2();
+    void *h = bf_dl_first("libEGL.so", "libEGL.so.1");
+    if (!h) { bf_restore_fd2(saved); return 0; }
+    bf_egl_getproc_fn p_getproc = (bf_egl_getproc_fn)dlsym(h, "eglGetProcAddress");
+    if (!p_getproc) { dlclose(h); bf_restore_fd2(saved); return 0; }
+    PFNEGLQUERYDEVICESEXTPROC p_devices = (PFNEGLQUERYDEVICESEXTPROC)p_getproc("eglQueryDevicesEXT");
+    PFNEGLQUERYDEVICESTRINGEXTPROC p_devstr = (PFNEGLQUERYDEVICESTRINGEXTPROC)p_getproc("eglQueryDeviceStringEXT");
+    PFNEGLQUERYDEVICEBINARYEXTPROC p_devbin = (PFNEGLQUERYDEVICEBINARYEXTPROC)p_getproc("eglQueryDeviceBinaryEXT");
+    if (!p_devices || !p_devstr || !p_devbin) { dlclose(h); bf_restore_fd2(saved); return 0; }
+    EGLDeviceEXT devices[16];
+    EGLint num = 0;
+    size_t used = 0;
+    if (p_devices(16, devices, &num) == EGL_TRUE) {
+        for (EGLint i = 0; i < num; i++) {
+            if (devices[i] == EGL_NO_DEVICE_EXT) continue;
+            const char *exts = p_devstr(devices[i], EGL_EXTENSIONS);
+            if (exts && strstr(exts, "EGL_MESA_device_software")) continue;
+            const char *name = p_devstr(devices[i], EGL_RENDERER_EXT);
+            if (!name) continue;
+            const char *driver = p_devstr(devices[i], EGL_DRIVER_NAME_EXT);
+            uint64_t device_id = 0;
+            p_devbin(devices[i], EGL_DEVICE_UUID_EXT, sizeof(device_id), &device_id, NULL);
+            char vendor[128] = "";
+            if (!bf_egl_normalize_vendor(name, vendor, sizeof(vendor))) {
+                const char *v = p_devstr(devices[i], EGL_VENDOR);
+                snprintf(vendor, sizeof(vendor), "%s", v ? v : "");
+            }
+            int n = snprintf(out + used, cap - used, "%s\t%s\t%s\t%llu\n",
+                             name, driver ? driver : "", vendor, (unsigned long long)device_id);
+            if (n > 0 && used + (size_t)n < cap) used += (size_t)n; else break;
+        }
+    }
+    dlclose(h);
+    bf_restore_fd2(saved);
+    return used > 0 ? 1 : 0;
+}
+
+/* ---- Vulkan video codec detection ---- */
+typedef struct {
+    uint32_t sType;
+    const void *pNext;
+    const char *pApplicationName;
+    uint32_t applicationVersion;
+    const char *pEngineName;
+    uint32_t engineVersion;
+    uint32_t apiVersion;
+} bf_vk_appinfo;
+
+typedef struct {
+    uint32_t sType;
+    const void *pNext;
+    uint32_t flags;
+    const bf_vk_appinfo *pApplicationInfo;
+    uint32_t enabledLayerCount;
+    const char *const *ppEnabledLayerNames;
+    uint32_t enabledExtensionCount;
+    const char *const *ppEnabledExtensionNames;
+} bf_vk_instcreate;
+
+typedef struct {
+    uint32_t apiVersion;
+    uint32_t driverVersion;
+    uint32_t vendorID;
+    uint32_t deviceID;
+    uint32_t deviceType;
+    char deviceName[256];
+    unsigned char rest[1536];
+} bf_vk_props;
+
+typedef struct {
+    char extensionName[256];
+    uint32_t specVersion;
+} bf_vk_extprops;
+
+typedef struct {
+    uint32_t width, height, depth;
+} bf_vk_extent3d;
+
+typedef struct {
+    uint32_t queueFlags;
+    uint32_t queueCount;
+    uint32_t timestampValidBits;
+    bf_vk_extent3d minImageTransferGranularity;
+} bf_vk_qprops;
+
+typedef struct {
+    uint32_t sType;
+    void *pNext;
+    bf_vk_qprops queueFamilyProperties;
+} bf_vk_qprops2;
+
+typedef struct {
+    uint32_t sType;
+    void *pNext;
+    uint32_t videoCodecOperations;
+} bf_vk_qvideo;
+
+int bf_codec_vulkan_info(int show_encoder, int show_decoder, char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    void *h = bf_dl_first("libvulkan.so", "libvulkan.so.1");
+    if (!h) h = bf_dl_first("libvulkan.so.2", "libvulkan.so");
+    if (!h) return 0;
+    void *(*getproc)(void *, const char *) = (void *(*)(void *, const char *))dlsym(h, "vkGetInstanceProcAddr");
+    if (!getproc) { dlclose(h); return 0; }
+    int (*create_inst)(const bf_vk_instcreate *, const void *, void **) = (int (*)(const bf_vk_instcreate *, const void *, void **))dlsym(h, "vkCreateInstance");
+    void (*destroy_inst)(void *, const void *) = (void (*)(void *, const void *))dlsym(h, "vkDestroyInstance");
+    int (*enum_devs)(void *, uint32_t *, void **) = (int (*)(void *, uint32_t *, void **))dlsym(h, "vkEnumeratePhysicalDevices");
+    int (*enum_exts)(void *, const char *, uint32_t *, bf_vk_extprops *) = (int (*)(void *, const char *, uint32_t *, bf_vk_extprops *))dlsym(h, "vkEnumerateDeviceExtensionProperties");
+    if (!create_inst || !destroy_inst || !enum_devs || !enum_exts) { dlclose(h); return 0; }
+    uint32_t api = 0x00400000u;
+    int (*enum_ver)(uint32_t *) = (int (*)(uint32_t *))getproc(NULL, "vkEnumerateInstanceVersion");
+    if (!enum_ver) enum_ver = (int (*)(uint32_t *))dlsym(h, "vkEnumerateInstanceVersion");
+    if (enum_ver) { uint32_t det = 0; if (enum_ver(&det) == 0 && det) api = det; }
+    bf_vk_appinfo app = { 0, NULL, "fastfetch", 0, "fastfetch-codec-vulkan", 0, api };
+    bf_vk_instcreate ci = { 1, NULL, 0, &app, 0, NULL, 0, NULL };
+    void *instance = NULL;
+    if (create_inst(&ci, NULL, &instance) != 0 || !instance) { dlclose(h); return 0; }
+    void (*get_props)(void *, bf_vk_props *) = (void (*)(void *, bf_vk_props *))getproc(instance, "vkGetPhysicalDeviceProperties");
+    void (*get_qprops2)(void *, uint32_t *, bf_vk_qprops2 *) = (void (*)(void *, uint32_t *, bf_vk_qprops2 *))getproc(instance, "vkGetPhysicalDeviceQueueFamilyProperties2");
+    if (!get_props || !get_qprops2) { destroy_inst(instance, NULL); dlclose(h); return 0; }
+    uint32_t dev_count = 0;
+    int r = enum_devs(instance, &dev_count, NULL);
+    if (r != 0 || dev_count == 0) { destroy_inst(instance, NULL); dlclose(h); return 0; }
+    void **devices = (void **)calloc(dev_count, sizeof(void *));
+    r = enum_devs(instance, &dev_count, devices);
+    if (r != 0) { free(devices); destroy_inst(instance, NULL); dlclose(h); return 0; }
+    int saved = bf_suppress_fd2();
+    size_t used = 0;
+    for (uint32_t i = 0; i < dev_count; i++) {
+        bf_vk_props props;
+        memset(&props, 0, sizeof(props));
+        get_props(devices[i], &props);
+        uint32_t ext_count = 0;
+        if (enum_exts(devices[i], NULL, &ext_count, NULL) != 0 || ext_count == 0) continue;
+        bf_vk_extprops *exts = (bf_vk_extprops *)calloc(ext_count, sizeof(bf_vk_extprops));
+        if (!exts) continue;
+        if (enum_exts(devices[i], NULL, &ext_count, exts) != 0) { free(exts); continue; }
+        int has_video_dec = 0, has_video_enc = 0, has_queue = 0;
+        for (uint32_t e = 0; e < ext_count; e++) {
+            if (strcmp(exts[e].extensionName, "VK_KHR_video_decode_queue") == 0) has_video_dec = 1;
+            else if (strcmp(exts[e].extensionName, "VK_KHR_video_encode_queue") == 0) has_video_enc = 1;
+            else if (strcmp(exts[e].extensionName, "VK_KHR_video_queue") == 0) has_queue = 1;
+        }
+        free(exts);
+        (void)has_queue;
+        bool want_dec = show_decoder && has_video_dec;
+        bool want_enc = show_encoder && has_video_enc;
+        if (!want_dec && !want_enc) continue;
+        uint32_t q_count = 0;
+        get_qprops2(devices[i], &q_count, NULL);
+        if (q_count == 0) continue;
+        bf_vk_qprops2 *qp = (bf_vk_qprops2 *)calloc(q_count, sizeof(bf_vk_qprops2));
+        bf_vk_qvideo *qv = (bf_vk_qvideo *)calloc(q_count, sizeof(bf_vk_qvideo));
+        if (!qp || !qv) { free(qp); free(qv); continue; }
+        for (uint32_t q = 0; q < q_count; q++) {
+            memset(&qv[q], 0, sizeof(qv[q]));
+            qv[q].sType = 1000023012u;
+            memset(&qp[q], 0, sizeof(qp[q]));
+            qp[q].sType = 1000059005u;
+            qp[q].pNext = &qv[q];
+        }
+        get_qprops2(devices[i], &q_count, qp);
+        uint32_t decoders = 0, encoders = 0;
+        for (uint32_t q = 0; q < q_count; q++) {
+            uint32_t qf = qp[q].queueFamilyProperties.queueFlags;
+            uint32_t ops = qv[q].videoCodecOperations;
+            if (want_dec && (qf & 0x20u)) {
+                if (ops & 0x1u) decoders |= 1u << 7;
+                if (ops & 0x2u) decoders |= 1u << 12;
+                if (ops & 0x4u) decoders |= 1u << 14;
+                if (ops & 0x8u) decoders |= 1u << 13;
+            };
+            if (want_enc && (qf & 0x40u)) {
+                if (ops & 0x10000u) encoders |= 1u << 7;
+                if (ops & 0x20000u) encoders |= 1u << 12;
+                if (ops & 0x40000u) encoders |= 1u << 14;
+            }
+        }
+        free(qp); free(qv);
+        if (!decoders && !encoders) continue;
+        int n = snprintf(out + used, cap - used, "C\t%s\t%u\t%u\tVulkan Video\n", props.deviceName, encoders, decoders);
+        if (n > 0 && used + (size_t)n < cap) used += (size_t)n; else break;
+    }
+    bf_restore_fd2(saved);
+    free(devices);
+    destroy_inst(instance, NULL);
+    dlclose(h);
+    return used > 0 ? 1 : 0;
+}
+
+
+/* ---- Lua support ---- */
+static void *bf_lua_handle;
+static lua_State *bf_lua_L;
+static int bf_lua_inited;
+
+static lua_State *(*p_luaL_newstate)(void);
+static void (*p_luaL_openselectedlibs)(lua_State *, int, int);
+static void (*p_luaL_checkany)(lua_State *, int);
+static int (*p_luaL_loadbufferx)(lua_State *, const char *, size_t, const char *, const char *);
+static const char *(*p_luaL_tolstring)(lua_State *, int, size_t *);
+static int (*p_lua_pcallk)(lua_State *, int, int, int, lua_KContext, lua_KFunction);
+static int (*p_lua_error)(lua_State *);
+static void (*p_lua_createtable)(lua_State *, int, int);
+static int (*p_lua_gettop)(lua_State *);
+static void (*p_lua_settop)(lua_State *, int);
+static int (*p_lua_type)(lua_State *, int);
+static int (*p_lua_isinteger)(lua_State *, int);
+static int (*p_lua_toboolean)(lua_State *, int);
+static lua_Integer (*p_lua_tointegerx)(lua_State *, int, int *);
+static lua_Number (*p_lua_tonumberx)(lua_State *, int, int *);
+static const char *(*p_lua_tolstring)(lua_State *, int, size_t *);
+static lua_Unsigned (*p_lua_rawlen)(lua_State *, int);
+static int (*p_lua_rawgeti)(lua_State *, int, lua_Integer);
+static int (*p_lua_next)(lua_State *, int);
+static void (*p_lua_pushnil)(lua_State *);
+static void (*p_lua_pushnumber)(lua_State *, lua_Number);
+static void (*p_lua_pushinteger)(lua_State *, lua_Integer);
+static const char *(*p_lua_pushlstring)(lua_State *, const char *, size_t);
+static void (*p_lua_pushcclosure)(lua_State *, lua_CFunction, int);
+static void (*p_lua_pushboolean)(lua_State *, int);
+static void (*p_lua_pushvalue)(lua_State *, int);
+static void (*p_lua_setfield)(lua_State *, int, const char *);
+static void (*p_lua_setglobal)(lua_State *, const char *);
+static void (*p_lua_seti)(lua_State *, int, lua_Integer);
+
+static void bf_copy_out(char *out, unsigned long cap, const char *text) {
+    if (cap == 0) return;
+    if (!text) text = "";
+    size_t n = strlen(text);
+    if (n >= cap) n = (size_t)cap - 1;
+    memcpy(out, text, n);
+    out[n] = 0;
+}
+
+static int bf_lua_json_encode(lua_State *L);
+
+static int bf_lua_load_state(const char **err_out) {
+    if (bf_lua_inited) {
+        if (!bf_lua_L) { *err_out = "Lua library is not available"; return 0; }
+        return 1;
+    }
+    bf_lua_inited = 1;
+    const char *names[] = {"liblua5.5.so", "liblua-5.5.so", "liblua5.5.so.5.5", "liblua.so.5.5", "liblua.so", NULL};
+    for (int i = 0; names[i] && !bf_lua_handle; i++) bf_lua_handle = dlopen(names[i], RTLD_LAZY | RTLD_LOCAL);
+    if (!bf_lua_handle) { *err_out = "Lua library is not available"; return 0; }
+#define BFLUA_SYM(var, sym) do { *(void **)(&var) = dlsym(bf_lua_handle, sym); if (!var) { *err_out = "dlsym " sym " failed"; return 0; } } while (0)
+    BFLUA_SYM(p_luaL_newstate, "luaL_newstate");
+    BFLUA_SYM(p_luaL_openselectedlibs, "luaL_openselectedlibs");
+    BFLUA_SYM(p_luaL_checkany, "luaL_checkany");
+    BFLUA_SYM(p_luaL_loadbufferx, "luaL_loadbufferx");
+    BFLUA_SYM(p_luaL_tolstring, "luaL_tolstring");
+    BFLUA_SYM(p_lua_pcallk, "lua_pcallk");
+    BFLUA_SYM(p_lua_error, "lua_error");
+    BFLUA_SYM(p_lua_createtable, "lua_createtable");
+    BFLUA_SYM(p_lua_gettop, "lua_gettop");
+    BFLUA_SYM(p_lua_settop, "lua_settop");
+    BFLUA_SYM(p_lua_type, "lua_type");
+    BFLUA_SYM(p_lua_isinteger, "lua_isinteger");
+    BFLUA_SYM(p_lua_toboolean, "lua_toboolean");
+    BFLUA_SYM(p_lua_tointegerx, "lua_tointegerx");
+    BFLUA_SYM(p_lua_tonumberx, "lua_tonumberx");
+    BFLUA_SYM(p_lua_tolstring, "lua_tolstring");
+    BFLUA_SYM(p_lua_rawlen, "lua_rawlen");
+    BFLUA_SYM(p_lua_rawgeti, "lua_rawgeti");
+    BFLUA_SYM(p_lua_next, "lua_next");
+    BFLUA_SYM(p_lua_pushnil, "lua_pushnil");
+    BFLUA_SYM(p_lua_pushnumber, "lua_pushnumber");
+    BFLUA_SYM(p_lua_pushinteger, "lua_pushinteger");
+    BFLUA_SYM(p_lua_pushlstring, "lua_pushlstring");
+    BFLUA_SYM(p_lua_pushcclosure, "lua_pushcclosure");
+    BFLUA_SYM(p_lua_pushboolean, "lua_pushboolean");
+    BFLUA_SYM(p_lua_pushvalue, "lua_pushvalue");
+    BFLUA_SYM(p_lua_setfield, "lua_setfield");
+    BFLUA_SYM(p_lua_setglobal, "lua_setglobal");
+    BFLUA_SYM(p_lua_seti, "lua_seti");
+#undef BFLUA_SYM
+    lua_State *L = p_luaL_newstate();
+    if (!L) { *err_out = "luaL_newstate() failed"; return 0; }
+    p_luaL_openselectedlibs(L, 417, 0);
+    p_lua_pushcclosure(L, bf_lua_json_encode, 0);
+    p_lua_setglobal(L, "json_encode");
+    p_lua_settop(L, 0);
+    bf_lua_L = L;
+    return 1;
+}
+
+struct bf_sb { char *buf; size_t len, cap; };
+
+static int bf_sb_reserve(struct bf_sb *sb, size_t extra) {
+    if (sb->len + extra + 1 <= sb->cap) return 1;
+    size_t nc = sb->cap ? sb->cap * 2 : 256;
+    while (nc < sb->len + extra + 1) nc *= 2;
+    char *nb = (char *)realloc(sb->buf, nc);
+    if (!nb) return 0;
+    sb->buf = nb; sb->cap = nc;
+    return 1;
+}
+
+static int bf_sb_addn(struct bf_sb *sb, const char *s, size_t n) {
+    if (!bf_sb_reserve(sb, n)) return 0;
+    memcpy(sb->buf + sb->len, s, n);
+    sb->len += n;
+    sb->buf[sb->len] = 0;
+    return 1;
+}
+
+static int bf_sb_adds(struct bf_sb *sb, const char *s) {
+    return bf_sb_addn(sb, s, strlen(s));
+}
+
+static int bf_sb_indent(struct bf_sb *sb, int depth) {
+    if (!bf_sb_adds(sb, "\n")) return 0;
+    for (int i = 0; i < depth * 2; i++) if (!bf_sb_addn(sb, " ", 1)) return 0;
+    return 1;
+}
+
+static int bf_json_number(struct bf_sb *sb, lua_Number num) {
+    char tmp[64];
+    double d = (double)num;
+    if (d == 0.0) {
+        snprintf(tmp, sizeof(tmp), signbit(d) ? "-0.0" : "0.0");
+        return bf_sb_adds(sb, tmp);
+    }
+    char best[64] = {0};
+    for (int p = 1; p <= 17; p++) {
+        snprintf(tmp, sizeof(tmp), "%.*g", p, d);
+        if (strtod(tmp, NULL) == d) { strcpy(best, tmp); break; }
+    }
+    if (!best[0]) snprintf(best, sizeof(best), "%.17g", d);
+    /* yyjson uses plain decimals for moderate magnitudes and exponent otherwise */
+    if (strchr(best, 'e') || strchr(best, 'E')) {
+        char *ep = strchr(best, 'e');
+        if (!ep) ep = strchr(best, 'E');
+        int exp = atoi(ep + 1);
+        if (exp >= -6 && exp <= 15) {
+            snprintf(tmp, sizeof(tmp), "%.17f", d);
+            char *dot = strchr(tmp, '.');
+            if (dot) {
+                char *end = tmp + strlen(tmp) - 1;
+                while (end > dot && *end == '0') *end-- = 0;
+                if (end == dot) end[1] = 0;
+                /* integrate exponent into printed decimal more accurately if needed */
+                if (exp < 0) {
+                    /* fall back to exponent for tiny values */
+                    goto use_exp;
+                }
+            }
+            if (strchr(tmp, '.')) return bf_sb_adds(sb, tmp);
+        }
+        if (exp >= 0 && exp <= 20) {
+            /* format as plain integer with .0 */
+            char plain[512];
+            snprintf(plain, sizeof(plain), "%.0f", d);
+            /* verify round trip; if not, use exponent */
+            if (strtod(plain, NULL) == d) {
+                size_t plen = strlen(plain);
+                char out[520];
+                if (plen + 2 < sizeof(out)) {
+                    memcpy(out, plain, plen);
+                    out[plen] = '.'; out[plen + 1] = '0'; out[plen + 2] = 0;
+                    return bf_sb_adds(sb, out);
+                }
+            }
+        }
+use_exp:
+        /* normalize exponent: drop plus sign and leading zeros */
+        char out[80]; size_t oi = 0;
+        for (const char *p = best; *p && oi + 1 < sizeof(out); p++) {
+            if (*p == 'e' || *p == 'E') {
+                out[oi++] = 'e';
+                const char *q = p + 1;
+                int neg = 0;
+                if (*q == '+') q++;
+                else if (*q == '-') { neg = 1; q++; }
+                while (*q == '0' && q[1]) q++;
+                if (neg) out[oi++] = '-';
+                while (*q && oi + 1 < sizeof(out)) out[oi++] = *q++;
+                break;
+            }
+            out[oi++] = *p;
+        }
+        out[oi] = 0;
+        return bf_sb_adds(sb, out);
+    }
+    if (!strchr(best, '.')) {
+        size_t l = strlen(best);
+        if (l + 2 < sizeof(best)) { best[l] = '.'; best[l+1] = '0'; best[l+2] = 0; }
+    }
+    return bf_sb_adds(sb, best);
+}
+
+static int bf_json_string(struct bf_sb *sb, const char *str, size_t len) {
+    if (!bf_sb_adds(sb, "\"")) return 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)str[i];
+        const char *esc = NULL;
+        char ubuf[8];
+        switch (c) {
+            case '"': esc = "\\\""; break;
+            case '\\': esc = "\\\\"; break;
+            case '\b': esc = "\\b"; break;
+            case '\f': esc = "\\f"; break;
+            case '\n': esc = "\\n"; break;
+            case '\r': esc = "\\r"; break;
+            case '\t': esc = "\\t"; break;
+            default:
+                if (c < 0x20) { snprintf(ubuf, sizeof(ubuf), "\\u%04x", (unsigned)c); esc = ubuf; }
+                break;
+        }
+        if (esc) { if (!bf_sb_adds(sb, esc)) return 0; }
+        else { if (!bf_sb_addn(sb, (const char *)&str[i], 1)) return 0; }
+    }
+    return bf_sb_adds(sb, "\"");
+}
+
+static int bf_json_value(lua_State *L, int idx, struct bf_sb *sb, int pretty, int depth) {
+    if (depth > 15) {
+        p_lua_pushlstring(L, "yyjson: recursion depth exceeded; possible circular reference", strlen("yyjson: recursion depth exceeded; possible circular reference"));
+        p_lua_error(L);
+        return 0;
+    }
+    if (idx < 0) idx = p_lua_gettop(L) + idx + 1;
+    int type = p_lua_type(L, idx);
+    switch (type) {
+        case LUA_TNIL: return bf_sb_adds(sb, "null");
+        case LUA_TBOOLEAN: return bf_sb_adds(sb, p_lua_toboolean(L, idx) ? "true" : "false");
+        case LUA_TNUMBER: {
+            if (p_lua_isinteger(L, idx)) {
+                char tmp[64];
+                snprintf(tmp, sizeof(tmp), "%lld", (long long)p_lua_tointegerx(L, idx, NULL));
+                return bf_sb_adds(sb, tmp);
+            }
+            return bf_json_number(sb, p_lua_tonumberx(L, idx, NULL));
+        }
+        case LUA_TSTRING: {
+            size_t len = 0;
+            const char *s = p_lua_tolstring(L, idx, &len);
+            return bf_json_string(sb, s, len);
+        }
+        case LUA_TTABLE: {
+            lua_Unsigned len = p_lua_rawlen(L, idx);
+            int is_array = 1;
+            if (len == 0) {
+                p_lua_pushnil(L);
+                is_array = 0;
+                if (p_lua_next(L, idx) != 0) {
+                    p_lua_settop(L, -3);
+                }
+            } else {
+                p_lua_pushnil(L);
+                while (p_lua_next(L, idx) != 0) {
+                    if (p_lua_type(L, -2) != LUA_TNUMBER) {
+                        is_array = 0;
+                        p_lua_settop(L, -3);
+                        break;
+                    }
+                    int isnum = 0;
+                    lua_Integer k = p_lua_tointegerx(L, -2, &isnum);
+                    if (!isnum || (lua_Unsigned)k > len) {
+                        is_array = 0;
+                        p_lua_settop(L, -3);
+                        break;
+                    }
+                    p_lua_settop(L, -2);
+                }
+            }
+            if (is_array) {
+                if (len == 0) return bf_sb_adds(sb, "[]");
+                if (!bf_sb_adds(sb, "[")) return 0;
+                for (lua_Unsigned i = 1; i <= len; i++) {
+                    if (i > 1) { if (!bf_sb_adds(sb, ",")) return 0; }
+                    if (pretty) { if (!bf_sb_indent(sb, depth + 1)) return 0; }
+                    p_lua_rawgeti(L, idx, (lua_Integer)i);
+                    if (!bf_json_value(L, -1, sb, pretty, depth + 1)) return 0;
+                    p_lua_settop(L, -2);
+                }
+                if (pretty) { if (!bf_sb_indent(sb, depth)) return 0; }
+                return bf_sb_adds(sb, "]");
+            } else {
+                int count = 0;
+                p_lua_pushnil(L);
+                int first = 1;
+                if (!bf_sb_adds(sb, "{")) return 0;
+                while (p_lua_next(L, idx) != 0) {
+                    if (!first) { if (!bf_sb_adds(sb, ",")) return 0; }
+                    if (pretty) { if (!bf_sb_indent(sb, depth + 1)) return 0; }
+                    size_t klen = 0;
+                    const char *kstr = p_luaL_tolstring(L, -2, &klen);
+                    char *kcopy = (char *)malloc(klen + 1);
+                    if (!kcopy) return 0;
+                    memcpy(kcopy, kstr, klen); kcopy[klen] = 0;
+                    p_lua_settop(L, -2);
+                    if (!bf_json_string(sb, kcopy, klen)) { free(kcopy); return 0; }
+                    free(kcopy);
+                    if (!bf_sb_adds(sb, pretty ? ": " : ":")) return 0;
+                    if (!bf_json_value(L, -1, sb, pretty, depth + 1)) return 0;
+                    p_lua_settop(L, -2);
+                    first = 0;
+                    count++;
+                }
+                if (count == 0) {
+                    /* remove opening brace and write {} */
+                    sb->len -= 1; sb->buf[sb->len] = 0;
+                    return bf_sb_adds(sb, "{}");
+                }
+                if (pretty) { if (!bf_sb_indent(sb, depth)) return 0; }
+                return bf_sb_adds(sb, "}");
+            }
+        }
+        default: return bf_sb_adds(sb, "null");
+    }
+}
+
+static int bf_lua_json_encode(lua_State *L) {
+    p_luaL_checkany(L, 1);
+    int pretty = 0;
+    if (p_lua_type(L, 2) == LUA_TBOOLEAN) pretty = p_lua_toboolean(L, 2);
+    struct bf_sb sb = {0};
+    if (!bf_json_value(L, 1, &sb, pretty, 0)) {
+        free(sb.buf);
+        p_lua_pushlstring(L, "yyjson: encoding failed", strlen("yyjson: encoding failed"));
+        return p_lua_error(L);
+    }
+    p_lua_pushlstring(L, sb.buf ? sb.buf : "", sb.len);
+    free(sb.buf);
+    return 1;
+}
+
+/* pending format args */
+static char **bf_lua_arg_names;
+static char **bf_lua_arg_values;
+static size_t bf_lua_arg_count, bf_lua_arg_cap;
+
+void bf_lua_clear_args(void) {
+    for (size_t i = 0; i < bf_lua_arg_count; i++) {
+        free(bf_lua_arg_names[i]);
+        free(bf_lua_arg_values[i]);
+    }
+    bf_lua_arg_count = 0;
+}
+
+void bf_lua_add_arg(const char *name, const char *value) {
+    if (bf_lua_arg_count == bf_lua_arg_cap) {
+        size_t nc = bf_lua_arg_cap ? bf_lua_arg_cap * 2 : 16;
+        char **nn = (char **)realloc(bf_lua_arg_names, nc * sizeof(char *));
+        char **nv = (char **)realloc(bf_lua_arg_values, nc * sizeof(char *));
+        if (!nn || !nv) { free(nn); free(nv); return; }
+        bf_lua_arg_names = nn; bf_lua_arg_values = nv; bf_lua_arg_cap = nc;
+    }
+    /* normalize name: -x -> X */
+    size_t nlen = strlen(name);
+    char *norm = (char *)malloc(nlen + 1);
+    if (!norm) return;
+    size_t oi = 0; int upper = 0;
+    for (size_t i = 0; i < nlen; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if (c == '-') { upper = 1; }
+        else if (upper) { norm[oi++] = (char)toupper(c); upper = 0; }
+        else norm[oi++] = (char)c;
+    }
+    norm[oi] = 0;
+    bf_lua_arg_names[bf_lua_arg_count] = norm;
+    bf_lua_arg_values[bf_lua_arg_count] = strdup(value ? value : "");
+    bf_lua_arg_count++;
+}
+
+static const char *bf_lua_strip_error(const char *err) {
+    if (!err) return NULL;
+    for (const char *colon = strchr(err, ':'); colon; colon = strchr(colon + 1, ':')) {
+        const char *line = colon + 1;
+        while (*line >= '0' && *line <= '9') ++line;
+        if (line > colon + 1 && line[0] == ':' && line[1] == ' ') return line + 2;
+    }
+    return err;
+}
+
+int bf_lua_preload(const char *script, char *out, unsigned long cap) {
+    if (cap) out[0] = 0;
+    const char *err = NULL;
+    if (!bf_lua_load_state(&err)) { bf_copy_out(out, cap, err); return 1; }
+    lua_State *L = bf_lua_L;
+    p_lua_settop(L, 0);
+    if (p_luaL_loadbufferx(L, script, strlen(script), "@general.preload.lua", NULL) != LUA_OK ||
+        p_lua_pcallk(L, 0, 0, 0, 0, NULL) != LUA_OK) {
+        const char *msg = p_lua_tolstring(L, -1, NULL);
+        bf_copy_out(out, cap, msg ? msg : "the script raised an error that is not a string");
+        p_lua_settop(L, 0);
+        return 1;
+    }
+    p_lua_settop(L, 0);
+    return 0;
+}
+
+int bf_lua_render(const char *script, char *out, unsigned long cap) {
+    if (cap) out[0] = 0;
+    const char *err = NULL;
+    if (!bf_lua_load_state(&err)) {
+        char msg[256]; snprintf(msg, sizeof(msg), "Lua init error: %s", err);
+        bf_copy_out(out, cap, msg);
+        return 1;
+    }
+    lua_State *L = bf_lua_L;
+    p_lua_settop(L, 0);
+    if (p_luaL_loadbufferx(L, script, strlen(script), "", NULL) != LUA_OK) {
+        const char *e = bf_lua_strip_error(p_lua_tolstring(L, -1, NULL));
+        char msg[1024]; snprintf(msg, sizeof(msg), "Lua load error: %s", e ? e : "unknown");
+        bf_copy_out(out, cap, msg);
+        p_lua_settop(L, 0);
+        return 1;
+    }
+    p_lua_createtable(L, 0, 0);
+    for (size_t i = 0; i < bf_lua_arg_count; i++) {
+        p_lua_pushlstring(L, bf_lua_arg_values[i], strlen(bf_lua_arg_values[i]));
+        p_lua_setfield(L, -2, bf_lua_arg_names[i]);
+    }
+    if (p_lua_pcallk(L, 1, LUA_MULTRET, 0, 0, NULL) != LUA_OK) {
+        const char *e = bf_lua_strip_error(p_lua_tolstring(L, -1, NULL));
+        char msg[1024]; snprintf(msg, sizeof(msg), "Lua runtime error: %s", e ? e : "unknown");
+        bf_copy_out(out, cap, msg);
+        p_lua_settop(L, 0);
+        return 1;
+    }
+    int nresults = p_lua_gettop(L);
+    if (nresults == 0) {
+        bf_copy_out(out, cap, "Lua result error: no result");
+        p_lua_settop(L, 0);
+        return 1;
+    }
+    const char *res = p_lua_tolstring(L, 1, NULL);
+    if (res) {
+        bf_copy_out(out, cap, res);
+    } else {
+        p_luaL_tolstring(L, 1, NULL);
+        const char *sval = p_lua_tolstring(L, -1, NULL);
+        bf_copy_out(out, cap, sval ? sval : "");
+    }
+    p_lua_settop(L, 0);
+    return 0;
+}
+
+
+/* ---- JSON syntax validation via libyyjson ---- */
+typedef struct bf_yyjson_read_err {
+    int code;
+    const char *msg;
+    size_t pos;
+} bf_yyjson_read_err;
+
+int bf_json_validate(const char *text, unsigned long len, int flags, char *out, unsigned long cap) {
+    if (cap) out[0] = 0;
+    static void *h = NULL;
+    static void *(*p_read_opts)(char *, size_t, int, const void *, bf_yyjson_read_err *) = NULL;
+    static int (*p_locate)(const char *, size_t, size_t, size_t *, size_t *, size_t *) = NULL;
+    if (!h) {
+        h = dlopen("libyyjson.so.0", RTLD_LAZY | RTLD_LOCAL);
+        if (!h) h = dlopen("libyyjson.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!h) return 0;
+        *(void **)(&p_read_opts) = dlsym(h, "yyjson_read_opts");
+        *(void **)(&p_locate) = dlsym(h, "yyjson_locate_pos");
+        if (!p_read_opts || !p_locate) { h = NULL; return 0; }
+    }
+    bf_yyjson_read_err err;
+    memset(&err, 0, sizeof(err));
+    void *doc = p_read_opts((char *)text, (size_t)len, flags, NULL, &err);
+    if (doc) return 0;
+    size_t row = 0, col = 0;
+    if (len > 0) {
+        if (!p_locate(text, (size_t)len, err.pos, &row, &col, NULL)) col = err.pos;
+    }
+    snprintf(out, cap, "%zu\t%zu\t%zu\t%s", row, col, err.pos, err.msg ? err.msg : "unknown error");
+    return 1;
+}
+
+int bf_file_utf16_bom(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    unsigned char b[2] = {0, 0};
+    size_t n = fread(b, 1, 2, f);
+    fclose(f);
+    if (n == 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))) return 1;
+    return 0;
+}
+
+
+static int bf_ds_is_de(const char *name) {
+    return strcasecmp(name, "gnome-shell") == 0 || strcasecmp(name, "gnome-session-binary") == 0 ||
+           strcasecmp(name, "plasmashell") == 0 || strcasecmp(name, "xfce4-session") == 0 ||
+           strcasecmp(name, "cinnamon") == 0 || strcasecmp(name, "mate-session") == 0;
+}
+
+static int bf_ds_is_wm(const char *name) {
+    char low[256];
+    size_t n = strlen(name);
+    if (n >= sizeof(low)) n = sizeof(low) - 1;
+    for (size_t i = 0; i < n; i++) low[i] = (char)tolower((unsigned char)name[i]);
+    low[n] = 0;
+    if (strcmp(low, "kwin") == 0 || strncmp(low, "kwin_", 5) == 0) return 1;
+    size_t l = strlen(low);
+    if (l >= 11 && strcmp(low + l - 11, "-kwin_wayland") == 0) return 1;
+    if (l >= 8 && strcmp(low + l - 8, "-kwin_x11") == 0) return 1;
+    if (strcmp(low, "gnome-shell") == 0 || strcmp(low, "gnome shell") == 0 || strcmp(low, "gnome-session-binary") == 0 || strcmp(low, "mutter") == 0) return 1;
+    if (strcmp(low, "cinnamon") == 0 || strncmp(low, "cinnamon-", 9) == 0 || strcmp(low, "muffin") == 0 || strcmp(low, "mutter (muffin)") == 0) return 1;
+    if (strcmp(low, "sway") == 0 || strcmp(low, "weston") == 0 || strcmp(low, "wayfire") == 0 || strcmp(low, "openbox") == 0) return 1;
+    if (strcmp(low, "xfwm4") == 0 || strcmp(low, "marco") == 0 || strcmp(low, "metacity (marco)") == 0) return 1;
+    if (strcmp(low, "hyprland") == 0 || strcmp(low, "dwm") == 0 || strcmp(low, "bspwm") == 0 || strcmp(low, "qtile") == 0 || strcmp(low, "icewm") == 0) return 1;
+    return 0;
+}
+
+int bf_scan_ds_names(char *out, unsigned long cap) {
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    DIR *d = opendir("/proc");
+    if (!d) return 0;
+    int dfd = dirfd(d);
+    uid_t uid = getuid();
+    char de_name[256] = {0}, wm_name[256] = {0};
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if ((ent->d_type != DT_DIR && ent->d_type != DT_UNKNOWN) || !isdigit((unsigned char)ent->d_name[0])) continue;
+        struct stat st;
+        if (fstatat(dfd, ent->d_name, &st, 0) != 0 || st.st_uid != uid) continue;
+        char nb[4096];
+        char rel[64];
+        snprintf(rel, sizeof(rel), "%s/exe", ent->d_name);
+        ssize_t nl = readlinkat(dfd, rel, nb, sizeof(nb) - 1);
+        const char *name;
+        if (nl >= 0) {
+            nb[nl] = 0;
+            const char *slash = strrchr(nb, '/');
+            name = slash ? slash + 1 : nb;
+        } else {
+            snprintf(rel, sizeof(rel), "%s/comm", ent->d_name);
+            int cfd = openat(dfd, rel, O_RDONLY | O_CLOEXEC);
+            if (cfd < 0) continue;
+            ssize_t cn = read(cfd, nb, sizeof(nb) - 1);
+            close(cfd);
+            if (cn <= 0) continue;
+            nb[cn] = 0;
+            while (cn > 0 && (nb[cn - 1] == '\n' || nb[cn - 1] == '\r')) nb[--cn] = 0;
+            name = nb;
+        }
+        if (!name || !name[0]) continue;
+        if (!de_name[0] && bf_ds_is_de(name)) {
+            snprintf(de_name, sizeof(de_name), "%s", name);
+        }
+        if (!wm_name[0] && bf_ds_is_wm(name)) {
+            snprintf(wm_name, sizeof(wm_name), "%s", name);
+        }
+        if (de_name[0] && wm_name[0]) break;
+    }
+    closedir(d);
+    snprintf(out, cap, "%s\t%s", de_name, wm_name);
+    return 1;
 }

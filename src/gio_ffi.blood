@@ -8,6 +8,8 @@ pub extern service Gio {
     fn dbus_property_string(dest: std.ffi.CStr, path: std.ffi.CStr, iface: std.ffi.CStr, prop: std.ffi.CStr, out: [u8]) -> i32 = "bf_dbus_property_string"
     fn gdbus_call_text(dest: std.ffi.CStr, path: std.ffi.CStr, iface: std.ffi.CStr, method: std.ffi.CStr, out: [u8]) -> i32 = "bf_gdbus_call_text"
     fn format_local_time(epoch_secs: i64, full: i32, out: [u8]) -> i32 = "bf_format_local_time"
+    fn time_age(birth_ms: u64, now_ms: u64, out: [u8]) -> i32 = "bf_time_age"
+    fn datetime_fields(out: [u8]) -> i32 = "bf_datetime_fields"
     fn terminal_size() -> i64 = "bf_terminal_size"
     fn realpath(path: std.ffi.CStr, out: [u8]) -> i32 = "bf_realpath"
     fn logo_lookup(name: std.ffi.CStr, out: [u8]) -> i32 = "bf_logo_lookup"
@@ -21,10 +23,11 @@ pub extern service Gio {
     fn run_cmd(cmd: std.ffi.CStr, out: [u8]) -> i32 = "bf_run_cmd"
     fn opencl_info(out: [u8]) -> i32 = "bf_opencl_info"
     fn codec_info(out: [u8]) -> i32 = "bf_codec_info"
+    fn codec_vulkan_info(show_encoder: i32, show_decoder: i32, out: [u8]) -> i32 = "bf_codec_vulkan_info"
     fn wifi_info(out: [u8]) -> i32 = "bf_wifi_info"
     fn brightness_info(out: [u8]) -> i32 = "bf_brightness_info"
     fn set_ddcci_enabled(v: i32) = "bf_set_ddcci_enabled"
-    fn run_command(shell: std.ffi.CStr, param: std.ffi.CStr, text: std.ffi.CStr, out: [u8]) -> i32 = "bf_run_command"
+    fn run_command(shell: std.ffi.CStr, param: std.ffi.CStr, text: std.ffi.CStr, stream: i32, out: [u8]) -> i32 = "bf_run_command_stream"
     fn help_raw(out: [u8]) -> i32 = "bf_help_raw"
     fn option_help(cmd: std.ffi.CStr, out: [u8]) -> i32 = "bf_option_help"
     fn misc_text(name: std.ffi.CStr, out: [u8]) -> i32 = "bf_misc_text"
@@ -34,6 +37,7 @@ pub extern service Gio {
     fn watch_pause(ms: u32) -> i32 = "bf_watch_pause"
     fn watch_stop_requested() -> i32 = "bf_watch_stop_requested"
     fn ipv4_list(out: [u8]) -> i32 = "bf_ipv4_list"
+    fn ipv6_list(out: [u8]) -> i32 = "bf_ipv6_list"
     fn logo_resolve_path(source: std.ffi.CStr, out: [u8]) -> i32 = "bf_logo_resolve_path"
     fn logo_raw_print(source: std.ffi.CStr, width: u32, height: u32, position: i32, pad_left: u32, pad_right: u32, pad_top: u32, show_errors: i32, out_state: [u8]) -> i32 = "bf_logo_raw_print"
     fn logo_image_simple(kind: i32, source: std.ffi.CStr, width: u32, height: u32, preserve_aspect: i32, position: i32, pad_left: u32, pad_right: u32, pad_top: u32, show_errors: i32, start_seq: std.ffi.CStr, out_state: [u8]) -> i32 = "bf_logo_image_simple"
@@ -47,6 +51,17 @@ pub extern service Gio {
     fn logo_text_len() -> i64 = "bf_logo_text_len"
     fn logo_text_copy(offset: i64, out: [u8]) -> i32 = "bf_logo_text_copy"
     fn output_text(text: std.ffi.CStr, len: u64) = "bf_output_text"
+    fn nvidia_gpu_info(index: i32, out: [u8]) -> i32 = "bf_nvidia_gpu_info"
+    fn format_freq(mhz: u32, ndigits: i32, space: i32, out: [u8]) -> i32 = "bf_format_freq"
+    fn opengl_info(library: std.ffi.CStr, out: [u8]) -> i32 = "bf_opengl_info"
+    fn egl_ext_info(out: [u8]) -> i32 = "bf_egl_ext_info"
+    fn lua_preload(script: std.ffi.CStr, out: [u8]) -> i32 = "bf_lua_preload"
+    fn lua_clear_args() = "bf_lua_clear_args"
+    fn lua_add_arg(name: std.ffi.CStr, value: std.ffi.CStr) = "bf_lua_add_arg"
+    fn lua_render(script: std.ffi.CStr, out: [u8]) -> i32 = "bf_lua_render"
+    fn json_validate(text: std.ffi.CStr, len: u64, flags: i32, out: [u8]) -> i32 = "bf_json_validate"
+    fn file_utf16_bom(path: std.ffi.CStr) -> i32 = "bf_file_utf16_bom"
+    fn scan_ds_names(out: [u8]) -> i32 = "bf_scan_ds_names"
 }
 
 priv fn cstr(s: str) -> std.ffi.CStr needs { std.mem.Arena } {
@@ -88,6 +103,22 @@ pub fn gdbus_call_text(dest: str, path: str, iface: str, method: str) -> str nee
     let buf: [u8] = [0u8; 131072u64]
     let ok = Gio.gdbus_call_text(cstr(dest), cstr(path), cstr(iface), cstr(method), buf)
     if ok == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn datetime_fields_raw() -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 2048u64]
+    if Gio.datetime_fields(buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn time_age_raw(birth_ms: u64, now_ms: u64) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 128u64]
+    if Gio.time_age(birth_ms, now_ms, buf) == 0 { return "" }
     let len: u64 = 0
     while len < buf.len() && buf[len] != 0 { len += 1 }
     std.text.from_utf8_slice(buf[0..len]) ?? ""
@@ -280,16 +311,20 @@ pub fn brightness_info() -> str needs { Gio, std.mem.Arena } {
 }
 
 
-pub fn run_command(shell: str, param: str, text: str) -> (str, i64) needs { Gio, std.mem.Arena } {
+pub fn run_command_stream(shell: str, param: str, text: str, stream: i64) -> (str, i64) needs { Gio, std.mem.Arena } {
     let buf: [u8] = [0u8; 524288u64]
     let cshell = try { std.ffi.CStr.from_str(shell)? } catch { std.Malformed { .. } => return ("".clone(), 127) }
     let cparam = try { std.ffi.CStr.from_str(param)? } catch { std.Malformed { .. } => c"" }
     let ctext = try { std.ffi.CStr.from_str(text)? } catch { std.Malformed { .. } => return ("".clone(), 127) }
-    let rc = Gio.run_command(cshell, cparam, ctext, buf).to_i64()
+    let rc = Gio.run_command(cshell, cparam, ctext, stream.to_i32(), buf).to_i64()
     let len: u64 = 0
     while len < buf.len() && buf[len] != 0 { len += 1 }
     let out = std.text.from_utf8_slice(buf[0..len]) ?? ""
     (out, rc)
+}
+
+pub fn run_command(shell: str, param: str, text: str) -> (str, i64) needs { Gio, std.mem.Arena } {
+    run_command_stream(shell, param, text, 2)
 }
 
 
@@ -408,6 +443,38 @@ pub fn write_lossless_text(text: str) needs { Gio, std.mem.Arena } {
     Gio.output_text(ct, text.len())
 }
 
+pub fn nvidia_gpu_info(index: u64) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 256u64]
+    if Gio.nvidia_gpu_info(index.to_i32(), buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn format_freq_c(mhz: u64, ndigits: i64, space: bool) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 64u64]
+    if Gio.format_freq(mhz.to_u32(), ndigits.to_i32(), if space { 1 } else { 0 }, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn opengl_info_raw(library: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 8192u64]
+    if Gio.opengl_info(cstr(library), buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn egl_ext_info_raw() -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 8192u64]
+    if Gio.egl_ext_info(buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
 pub fn logo_resolve_path(source: str) -> str needs { Gio, std.mem.Arena } {
     let buf: [u8] = [0u8; 4096u64]
     let csrc = try { std.ffi.CStr.from_str(source)? } catch { std.Malformed { .. } => return "" }
@@ -499,9 +566,71 @@ priv fn logo_chafa_render(source: str, width: u64, height: u64, position: i64, p
     (true, payload, resolved_pos)
 }
 
+priv fn codec_vulkan_info_raw(show_encoder: bool, show_decoder: bool) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 65536u64]
+    if Gio.codec_vulkan_info(if show_encoder { 1 } else { 0 }, if show_decoder { 1 } else { 0 }, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn ipv6_list() -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 65536u64]
+    if Gio.ipv6_list(buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
 pub fn ipv4_list() -> str needs { Gio, std.mem.Arena } {
     let buf: [u8] = [0u8; 65536u64]
     if Gio.ipv4_list(buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+
+pub fn lua_preload(script: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 131072u64]
+    if Gio.lua_preload(cstr(script), buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn lua_render(script: str, args: Vec<(str, str)>) -> (bool, str) needs { Gio, std.mem.Arena } {
+    Gio.lua_clear_args()
+    for a in args {
+        Gio.lua_add_arg(cstr(a.0), cstr(a.1))
+    };
+    let buf: [u8] = [0u8; 131072u64]
+    let rc = Gio.lua_render(cstr(script), buf)
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    let out = std.text.from_utf8_slice(buf[0..len]) ?? ""
+    Gio.lua_clear_args()
+    (rc == 0, out)
+}
+
+
+pub fn json_validate(text: str, flags: i32) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 1024u64]
+    if Gio.json_validate(cstr(text), text.len, flags, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+
+pub fn file_utf16_bom(path: str) -> bool needs { Gio, std.mem.Arena } {
+    Gio.file_utf16_bom(cstr(path)) != 0
+}
+
+
+pub fn scan_ds_names() -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 65536u64]
+    if Gio.scan_ds_names(buf) == 0 { return "" }
     let len: u64 = 0
     while len < buf.len() && buf[len] != 0 { len += 1 }
     std.text.from_utf8_slice(buf[0..len]) ?? ""
