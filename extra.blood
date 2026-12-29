@@ -495,3 +495,148 @@ pub fn detect_wallpaper() -> Option<str> needs { Gio, std.mem.Arena } {
     };
     .Some(uri)
 }
+
+pub struct KeyboardDevice {
+    pub name: str
+    pub serial: str
+}
+
+fn parse_hex_extra(s: str) -> u64 {
+    let t = s.trim()
+    let v: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        let d: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { (c - 'a' + 10).to_u64() } else if c >= 'A' && c <= 'F' { (c - 'A' + 10).to_u64() } else { continue }
+        v = v * 16 + d
+    };
+    v
+}
+
+pub fn detect_keyboards() -> Vec<KeyboardDevice> needs { std.sys.Fs } {
+    let out: Vec<KeyboardDevice> = Vec.new()
+    let content = read_optional("/proc/bus/input/devices")
+    let name: str = ""
+    let serial: str = ""
+    let skip: bool = false
+    for line in content.lines() {
+        if line.len() == 0 {
+            if !skip && name.len() > 0 { out.push(KeyboardDevice { name: name.clone(), serial: serial.clone() }) };
+            name = ""
+            serial = ""
+            skip = false
+            continue
+        };
+        if skip { continue }
+        if line.starts_with("N: Name=") {
+            let rest = line[8..line.len()].trim().clone()
+            let r = if rest.starts_with("\"") { rest[1..rest.len()].clone() } else { rest.clone() }
+            let r2 = if r.ends_with("\"") && r.len() > 0 { r[0..r.len() - 1].clone() } else { r.clone() }
+            name = r2.trim().clone()
+        } else if line.starts_with("U: Uniq=") {
+            serial = line[8..line.len()].trim().clone()
+        } else if line.starts_with("H: Handlers=") {
+            let rest = line[12..line.len()]
+            let has = false
+            for h in whitespace_tokens(rest) {
+                if h == "kbd" { has = true }
+            };
+            if !has { skip = true }
+        } else if line.starts_with("B: EV=") {
+            let bits = parse_hex_extra(line[6..line.len()])
+            if (bits & (1u64 << 20)) == 0 { skip = true }
+        } else if line.starts_with("B: KEY=") {
+            let rest = line[7..line.len()].trim()
+            let tokens = whitespace_tokens(rest)
+            if tokens.len() == 0 { skip = true } else {
+                let last = tokens[tokens.len() - 1]
+                let bits = parse_hex_extra(last)
+                if (bits & (1u64 << 30)) == 0 { skip = true }
+            }
+        }
+    };
+    if !skip && name.len() > 0 { out.push(KeyboardDevice { name, serial }) };
+    out
+}
+
+pub struct MouseDevice {
+    pub name: str
+    pub serial: str
+}
+
+pub fn detect_mice() -> Vec<MouseDevice> needs { std.sys.Fs } {
+    let out: Vec<MouseDevice> = Vec.new()
+    let entries = try { std.sys.Fs.list("/sys/class/input")? } catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        if !e.name.starts_with("mouse") || e.name.len() <= 5 { continue }
+        let c = e.name.byte(5)
+        if c < '0' || c > '9' { continue }
+        let base = "/sys/class/input/${e.name}"
+        let name = read_trimmed("${base}/device/name")
+        if name.len() > 0 {
+            out.push(MouseDevice { name, serial: read_trimmed("${base}/device/uniq") })
+        }
+    };
+    out
+}
+
+pub struct MemoryDevice {
+    pub size: u64
+    pub installed: bool
+    pub max_speed: u64
+    pub running_speed: u64
+    pub kind: str
+    pub locator: str
+    pub form_factor: str
+    pub vendor: str
+    pub serial: str
+    pub part_number: str
+    pub ecc: bool
+}
+
+fn udev_value(content: str, key: str) -> str {
+    let prefix = "E:${key}="
+    let plen = prefix.len()
+    for line in content.lines() {
+        if line.len() >= plen && line.starts_with(prefix) {
+            return line[plen..line.len()].trim().clone()
+        }
+    };
+    ""
+}
+
+fn parse_u64_extra(text: str) -> u64 {
+    let t = text.trim()
+    if t.len() == 0 { return 0 }
+    try { std.num.parse_u64(t)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+}
+
+pub fn detect_physical_memory() -> Vec<MemoryDevice> needs { std.sys.Fs } {
+    let out: Vec<MemoryDevice> = Vec.new()
+    let content = read_optional("/run/udev/data/+dmi:id")
+    if content.len() == 0 { return out }
+    for i in 0..16u64 {
+        let prefix = "MEMORY_DEVICE_${i}_"
+        let size = parse_u64_extra(udev_value(content, "${prefix}SIZE"))
+        if size == 0 { continue }
+        let bank = udev_value(content, "${prefix}BANK_LOCATOR")
+        let loc = udev_value(content, "${prefix}LOCATOR")
+        let locator = if bank.len() > 0 && loc.len() > 0 { "${bank}/${loc}" } else if bank.len() > 0 { bank } else { loc }
+        let total_width = parse_u64_extra(udev_value(content, "${prefix}TOTAL_WIDTH"))
+        let data_width = parse_u64_extra(udev_value(content, "${prefix}DATA_WIDTH"))
+        let ecc = total_width != 0 && data_width != 0 && total_width > data_width
+        out.push(MemoryDevice {
+            size,
+            installed: true,
+            max_speed: parse_u64_extra(udev_value(content, "${prefix}SPEED_MTS")),
+            running_speed: parse_u64_extra(udev_value(content, "${prefix}CONFIGURED_SPEED_MTS")),
+            kind: udev_value(content, "${prefix}TYPE"),
+            locator,
+            form_factor: udev_value(content, "${prefix}FORM_FACTOR"),
+            vendor: udev_value(content, "${prefix}MANUFACTURER"),
+            serial: udev_value(content, "${prefix}SERIAL_NUMBER"),
+            part_number: udev_value(content, "${prefix}PART_NUMBER"),
+            ecc,
+        })
+    };
+    out
+}

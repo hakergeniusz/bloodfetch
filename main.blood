@@ -59,6 +59,19 @@ fn json_type_name(name: str) -> str {
     if lower == "tpm" { return "TPM" }
     if lower == "powerprofile" { return "PowerProfile" }
     if lower == "wallpaper" { return "Wallpaper" }
+    if lower == "keyboard" { return "Keyboard" }
+    if lower == "mouse" { return "Mouse" }
+    if lower == "physicalmemory" { return "PhysicalMemory" }
+    if lower == "terminaltheme" { return "TerminalTheme" }
+    if lower == "media" { return "Media" }
+    if lower == "player" { return "Player" }
+    if lower == "gamepad" { return "Gamepad" }
+    if lower == "npu" { return "NPU" }
+    if lower == "camera" { return "Camera" }
+    if lower == "logo" { return "Logo" }
+    if lower == "zpool" { return "Zpool" }
+    if lower == "custom" { return "Custom" }
+    if lower == "command" { return "Command" }
     if lower == "board" { return "Board" }
     if lower == "chassis" { return "Chassis" }
     if lower == "bootmgr" { return "Bootmgr" }

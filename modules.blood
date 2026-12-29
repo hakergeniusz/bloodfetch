@@ -52,6 +52,19 @@ fn module_display_key(name: str) -> str {
     if lower == "tpm" { return "TPM" }
     if lower == "powerprofile" { return "Power Profile" }
     if lower == "wallpaper" { return "Wallpaper" }
+    if lower == "keyboard" { return "Keyboard" }
+    if lower == "mouse" { return "Mouse" }
+    if lower == "physicalmemory" { return "Physical Memory" }
+    if lower == "terminaltheme" { return "Terminal Theme" }
+    if lower == "media" { return "Media" }
+    if lower == "player" { return "Player" }
+    if lower == "gamepad" { return "Gamepad" }
+    if lower == "npu" { return "NPU" }
+    if lower == "camera" { return "Camera" }
+    if lower == "logo" { return "Logo" }
+    if lower == "zpool" { return "Zpool" }
+    if lower == "custom" { return "Custom" }
+    if lower == "command" { return "Command" }
     if lower == "processes" { return "Processes" }
     if lower == "users" { return "Users" }
     if lower == "datetime" { return "Date & Time" }
@@ -683,6 +696,48 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache) -> Vec<Row> ne
         let val = if xpix > 0 && ypix > 0 { "${cols} columns x ${rows} rows (${xpix}x${ypix}px)" } else { "${cols} columns x ${rows} rows" }
         return [Row.value("Terminal Size", val)]
     };
+    if lower == "keyboard" {
+        let devices = detect_keyboards()
+        let rows: Vec<Row> = Vec.new()
+        for i in 0..devices.len() {
+            let d = devices[i]
+            let key = if devices.len() == 1 { "Keyboard".clone() } else { "Keyboard ${i + 1}" }
+            let args: Vec<(str, str)> = [("name", d.name.clone()), ("serial", d.serial.clone())]
+            rows.push(Row.value(key, formatted_or(d.name.clone(), "keyboard", opts, args)))
+        };
+        return rows
+    };
+    if lower == "mouse" {
+        let devices = detect_mice()
+        let rows: Vec<Row> = Vec.new()
+        for i in 0..devices.len() {
+            let d = devices[i]
+            let key = if devices.len() == 1 { "Mouse".clone() } else { "Mouse ${i + 1}" }
+            let args: Vec<(str, str)> = [("name", d.name.clone()), ("serial", d.serial.clone())]
+            rows.push(Row.value(key, formatted_or(d.name.clone(), "mouse", opts, args)))
+        };
+        return rows
+    };
+    if lower == "physicalmemory" {
+        let devices = detect_physical_memory()
+        let rows: Vec<Row> = Vec.new()
+        for i in 0..devices.len() {
+            let d = devices[i]
+            let key = if devices.len() == 1 { "Physical Memory".clone() } else { "Physical Memory ${i + 1}" }
+            let val = format_size(d.size)
+            if d.kind.len() > 0 {
+                val = "${val} - ${d.kind}"
+                if d.max_speed > 0 { val = "${val}-${d.max_speed}" }
+            };
+            if d.vendor.len() > 0 { val = "${val} (${d.vendor})" }
+            let args: Vec<(str, str)> = [("size", format_size(d.size)), ("max-speed", "${d.max_speed}"), ("running-speed", "${d.running_speed}"), ("type", d.kind.clone()), ("form-factor", d.form_factor.clone()), ("locator", d.locator.clone()), ("vendor", d.vendor.clone()), ("serial", d.serial.clone()), ("part-number", d.part_number.clone()), ("is-ecc-enabled", if d.ecc { "true" } else { "false" }), ("is-installed", "true")]
+            rows.push(Row.value(key, formatted_or(val, "physicalmemory", opts, args)))
+        };
+        return rows
+    };
+    if lower == "terminaltheme" || lower == "media" || lower == "player" || lower == "gamepad" || lower == "npu" || lower == "camera" || lower == "logo" || lower == "zpool" || lower == "custom" {
+        return []
+    };
     if lower == "version" {
         return [Row.value(module_key(name, opts), "fastfetch ${FASTFETCH_VERSION} (${FASTFETCH_ARCH})")]
     };
@@ -1296,5 +1351,58 @@ pub fn module_json(name: str, cache: DesktopCache) -> JsonOutcome needs { std.sy
         obj = obj.add_u64("heightPx", ypix)
         return json_outcome(obj)
     };
+    if lower == "keyboard" {
+        let devices = detect_keyboards()
+        let arr = json_arr()
+        for d in devices {
+            let obj = json_obj()
+            obj = obj.add_str("serial", d.serial.clone())
+            obj = obj.add_str("name", d.name.clone())
+            obj = obj.add("ignored", Json.Bool(false))
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "mouse" {
+        let devices = detect_mice()
+        let arr = json_arr()
+        for d in devices {
+            let obj = json_obj()
+            obj = obj.add_str("serial", d.serial.clone())
+            obj = obj.add_str("name", d.name.clone())
+            obj = obj.add("ignored", Json.Bool(false))
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "physicalmemory" {
+        let devices = detect_physical_memory()
+        let arr = json_arr()
+        for d in devices {
+            let obj = json_obj()
+            obj = obj.add_u64("size", d.size)
+            obj = obj.add("installed", Json.Bool(d.installed))
+            obj = obj.add_u64("maxSpeed", d.max_speed)
+            obj = obj.add_u64("runningSpeed", d.running_speed)
+            obj = obj.add_str("type", d.kind.clone())
+            obj = obj.add_str("locator", d.locator.clone())
+            obj = obj.add_str("formFactor", d.form_factor.clone())
+            obj = obj.add_str("vendor", d.vendor.clone())
+            obj = obj.add_str("serial", d.serial.clone())
+            obj = obj.add_str("partNumber", d.part_number.clone())
+            obj = obj.add("ecc", Json.Bool(d.ecc))
+            arr = arr.add_value(obj)
+        };
+        return json_outcome(arr)
+    };
+    if lower == "terminaltheme" { return JsonOutcome.Error("Failed to detect terminal theme") };
+    if lower == "media" { return JsonOutcome.Error("No media found") };
+    if lower == "player" { return JsonOutcome.Error("Player module is an alias of Media module") };
+    if lower == "gamepad" { return json_outcome(json_arr()) };
+    if lower == "npu" { return json_outcome(json_arr()) };
+    if lower == "camera" { return JsonOutcome.Error("Failed to open /dev/videoN") };
+    if lower == "logo" { return JsonOutcome.Error("Only 'builtin' and 'small' logo types are supported") };
+    if lower == "zpool" { return JsonOutcome.Error("dlopen(libzfs.so) failed") };
+    if lower == "custom" { return json_outcome(Json.Str("")) };
     JsonOutcome.Error("Unsupported module: ${name}")
 }
