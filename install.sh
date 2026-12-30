@@ -13,7 +13,12 @@
 set -eu
 
 REPO='hakergeniusz/bloodfetch'
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || pwd)
+SCRIPT_DIR=$(pwd)
+SCRIPT_IS_FILE=0
+if [ -f "$0" ]; then
+    SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || pwd)
+    SCRIPT_IS_FILE=1
+fi
 BLOOD=${BLOOD:-blood}
 PREFIX=${PREFIX:-"$HOME/.local"}
 BINDIR=${BINDIR:-}
@@ -114,7 +119,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 local_tree=0
-if [ -f "$SCRIPT_DIR/package.blood" ] && [ -f "$SCRIPT_DIR/src/main.blood" ] && [ -f "$SCRIPT_DIR/src/gio_shim.c" ]; then
+if [ "$SCRIPT_IS_FILE" -eq 1 ] && [ -f "$SCRIPT_DIR/package.blood" ] && [ -f "$SCRIPT_DIR/src/main.blood" ] && [ -f "$SCRIPT_DIR/src/gio_shim.c" ]; then
     local_tree=1
 fi
 
