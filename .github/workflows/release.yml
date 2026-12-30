@@ -21,7 +21,7 @@ jobs:
             archive: blood-0.0.26-linux-x86_64.tar.gz
             suffix: x86_64-linux-gnu
           - name: linux-aarch64
-            os: ubuntu-24.04-arm
+            os: ubuntu-26.04-arm
             archive: blood-0.0.26-linux-arm64.tar.gz
             suffix: aarch64-linux-gnu
     steps:
@@ -30,7 +30,12 @@ jobs:
       - name: Install Linux build tools and headers
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld liblua5.4-dev libmagickcore-6.q16-dev libdrm-dev libegl-dev libgl-dev libglx-dev libx11-dev
+          if apt-cache show libmagickcore-7.q16-dev >/dev/null 2>&1; then
+            magick_pkg=libmagickcore-7.q16-dev
+          else
+            magick_pkg=libmagickcore-6.q16-dev
+          fi
+          sudo apt-get install -y clang lld liblua5.4-dev "$magick_pkg" libdrm-dev libegl-dev libgl-dev libglx-dev libx11-dev
 
       - name: Download Blood toolchain
         shell: bash
