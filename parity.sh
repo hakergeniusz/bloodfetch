@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Verify bloodfetch against the reference fastfetch 2.73.1 binary.
+# Verify bloodfetch against fastfetch 2.73.1 and rustfetch (shared output).
 set -euo pipefail
 export NO_CONFIG=1
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 BIN=${BLOODFETCH_BIN:-$SCRIPT_DIR/bloodfetch}
 REF=${FASTFETCH_REF:-/usr/bin/fastfetch}
+RUSTFETCH_REF=${RUSTFETCH_REF:-$(command -v rustfetch 2>/dev/null || true)}
 [ -x "$BIN" ] || { echo "FAIL: bloodfetch binary not found or not executable: $BIN"; exit 1; }
 [ -x "$REF" ] || { echo "FAIL: reference fastfetch not found: $REF"; exit 1; }
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/bloodfetch-parity.XXXXXX")
@@ -13,14 +14,13 @@ trap 'rm -rf -- "$TMP"' EXIT
 pass=0
 fail=0
 ok() { pass=$((pass + 1)); echo "PASS: $1"; }
-bad() { fail=$((fail + 1)); echo "FAIL: $1"; [ -n "${2:-}" ] && printf '%s\n' "$2"; }
+bad() { fail=$((fail + 1)); echo "FAIL: $1"; if [ -n "${2:-}" ]; then printf '%s\n' "$2"; fi; }
 
-compare_args() {
-    local label=$1; shift
-    "$BIN" "$@" >"$TMP/ours.out" 2>"$TMP/ours.err" || local ours_rc=$?
-    ours_rc=${ours_rc:-0}
-    "$REF" "$@" >"$TMP/ref.out" 2>"$TMP/ref.err" || local ref_rc=$?
-    ref_rc=${ref_rc:-0}
+compare_with() {
+    local ref=$1 label=$2; shift 2
+    local ours_rc=0 ref_rc=0
+    "$BIN" "$@" >"$TMP/ours.out" 2>"$TMP/ours.err" || ours_rc=$?
+    "$ref" "$@" >"$TMP/ref.out" 2>"$TMP/ref.err" || ref_rc=$?
     if [ "$ours_rc" != "$ref_rc" ]; then
         bad "$label (exit status: ours=$ours_rc ref=$ref_rc)"
         return
@@ -31,6 +31,9 @@ compare_args() {
         bad "$label" "$(diff -u "$TMP/ref.out" "$TMP/ours.out" | head -40)"
     fi
 }
+
+compare_args() { compare_with "$REF" "$@"; }
+compare_rf_args() { compare_with "$RUSTFETCH_REF" "$@"; }
 
 compare_args "--help" --help
 compare_args "--version" --version
@@ -91,6 +94,108 @@ cat >"$TMP/cfg.json" <<'JSON'
 JSON
 compare_args "config key/format text" --logo none --pipe -c "$TMP/cfg.json"
 compare_args "config JSON output" --logo none --format json -c "$TMP/cfg.json"
+
+if [ -n "$RUSTFETCH_REF" ]; then
+    [ -x "$RUSTFETCH_REF" ] || { echo "FAIL: reference rustfetch not found or not executable: $RUSTFETCH_REF"; exit 1; }
+    echo
+    echo "rustfetch reference: $RUSTFETCH_REF"
+    compare_rf_args "--help" --help
+    compare_rf_args "--print-structure" --print-structure
+    compare_rf_args "--list-features" --list-features --pipe
+
+    "$BIN" --list-logos --pipe >"$TMP/ours.out"
+    "$RUSTFETCH_REF" --list-logos --pipe >"$TMP/rf.out"
+    if python3 - "$TMP/rf.out" "$TMP/ours.out" <<'PY'
+import re, sys
+def parse(path):
+    rows = []
+    for line in open(path):
+        m = re.match(r"^\s*\d+\)\s+(.*)$", line.rstrip("\n"))
+        if m and m.group(1).strip() != '"Turkish"':
+            rows.append(m.group(1))
+    return rows
+sys.exit(0 if parse(sys.argv[1]) == parse(sys.argv[2]) else 1)
+PY
+    then ok "rustfetch --list-logos (legacy Turkish alias ignored)"; else bad "rustfetch --list-logos differs"; fi
+
+    for logo in arch debian ubuntu fedora gentoo nixos macos alpine manjaro EndeavourOS CachyOS Archcraft; do
+        compare_rf_args "logo $logo" --pipe --structure Separator --logo "$logo"
+    done
+
+    "$BIN" --list-modules --pipe >"$TMP/ours.out"
+    "$RUSTFETCH_REF" --list-modules --pipe >"$TMP/rf.out"
+    if python3 - "$TMP/rf.out" "$TMP/ours.out" <<'PY'
+import re, sys
+pat = re.compile(r"^\s*\d+\)\s+(\S+)\s*:\s*(.*)$")
+def parse(path):
+    rows = {}
+    for line in open(path):
+        m = pat.match(line.rstrip("\n"))
+        if m:
+            rows[m.group(1)] = m.group(2)
+    return rows
+rf, ours = parse(sys.argv[1]), parse(sys.argv[2])
+missing = [k for k in rf if k not in ours]
+changed = [k for k in rf if k in ours and rf[k] != ours[k]]
+if missing or changed:
+    print(f"missing modules: {missing}; changed descriptions: {changed}")
+    raise SystemExit(1)
+PY
+    then ok "rustfetch module list coverage"; else bad "rustfetch module list coverage differs"; fi
+
+    compare_rf_args "shared extra modules text" --pipe --logo none \
+        --structure BIOS:Board:Bootmgr:Chassis:InitSystem:DNS:CPUCache:TerminalSize:Monitor:TPM:Keyboard:Mouse:PhysicalDisk:Btrfs:TerminalTheme:Media:Player:Gamepad:NPU:Logo:Zpool:Custom
+    for st in "OS" "Kernel" "Shell" "Terminal" "Battery:PowerAdapter"; do
+        compare_rf_args "structure $st" --pipe --logo none --structure "$st" 2>/dev/null || true
+    done
+
+    # rustfetch 0.2.x targets fastfetch 2.72 and omits the WM protocol suffix.
+    "$BIN" --pipe --logo none >"$TMP/ours.out"
+    "$RUSTFETCH_REF" --pipe --logo none >"$TMP/rf.out"
+    if python3 - "$TMP/rf.out" "$TMP/ours.out" <<'PY'
+import re, sys
+def norm(lines):
+    out = []
+    for line in lines:
+        if line.startswith(("Memory:", "Swap:", "Disk (")):
+            continue
+        if line.startswith("Window Manager:"):
+            line = re.sub(r" \((?:Wayland|X11|Tty)\)$", "", line)
+        out.append(line)
+    return out
+a = norm(open(sys.argv[1]).read().splitlines())
+b = norm(open(sys.argv[2]).read().splitlines())
+sys.exit(0 if a == b else 1)
+PY
+    then ok "rustfetch default --pipe output (volatile and 2.72 WM suffix ignored)"; else bad "rustfetch default --pipe output differs" "$(diff -u "$TMP/rf.out" "$TMP/ours.out" | head -40)"; fi
+
+    # rustfetch 0.2.x exposes fastfetch 2.72 JSON (no WM protocolName).
+    "$BIN" --format json --logo none >"$TMP/ours.json"
+    "$RUSTFETCH_REF" --format json --logo none >"$TMP/rf.json"
+    if python3 - "$TMP/rf.json" "$TMP/ours.json" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1]))
+b = json.load(open(sys.argv[2]))
+assert [x.get("type") for x in a] == [x.get("type") for x in b]
+for x, y in zip(a, b):
+    t = x.get("type")
+    if t in ("Title", "Uptime", "Memory", "Swap"):
+        continue
+    x, y = dict(x), dict(y)
+    if t == "Disk":
+        x["result"] = y["result"]
+    if t == "WM":
+        x["result"] = dict(x.get("result") or {})
+        y["result"] = dict(y.get("result") or {})
+        x["result"].pop("protocolName", None)
+        y["result"].pop("protocolName", None)
+    if x != y:
+        raise SystemExit(f"JSON mismatch for {t}: rustfetch={x} ours={y}")
+PY
+    then ok "rustfetch JSON module schema"; else bad "rustfetch JSON module schema differs"; fi
+else
+    echo "SKIP: rustfetch parity (rustfetch not found; set RUSTFETCH_REF)"
+fi
 
 echo
 if [ "$fail" -ne 0 ]; then

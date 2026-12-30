@@ -1,10 +1,11 @@
 # bloodfetch
 
-Fastfetch-parity system fetch written in Blood, derived from Ross Bratton's `bfetch` and aligned with fastfetch 2.73.1. The default output path uses direct `/proc`, `/sys`, environment, `statvfs`/`statx`, CPUID, DRM and dconf/D-Bus reads (with a small C FFI shim) so it remains faster than fastfetch and rustfetch while producing byte-for-byte matching output on the default structure.
+Fastfetch-parity system fetch written in Blood, derived from Ross Bratton's `bfetch` and aligned with fastfetch 2.73.1 and rustfetch on shared output. The default output path uses direct `/proc`, `/sys`, environment, `statvfs`/`statx`, CPUID, DRM and dconf/D-Bus reads (with a small C FFI shim) so it remains faster than fastfetch and rustfetch while producing byte-for-byte matching output on the default structure.
 
 ## Parity
 
 - fastfetch 2.73.1 default structure byte-for-byte, including colors, logo palettes, percent thresholds and key alignment: Title, Separator, OS, Host, Kernel, Uptime, Packages, Shell, Display, DE, WM, WMTheme, Theme, Icons, Font, Cursor, Terminal, TerminalFont, CPU, GPU, Memory, Swap, Disk, LocalIp, Battery, PowerAdapter, Locale, Break, Colors
+- rustfetch parity target (`RUSTFETCH_REF`, defaults to `rustfetch` on `PATH`): shared CLI output, logos, module list coverage, shared extra modules, default text and JSON are checked against rustfetch 0.2.x as well as fastfetch 2.73.1. rustfetch-specific 2.72-era differences and fastfetch 2.73.1-only surfaces (self-identifying version, NPU/PowerProfile/Wallpaper, camera metadata, WM protocol suffix, per-module config format/key) stay governed by fastfetch
 - JSON module schema matching fastfetch 2.73.1 (`--format json`)
 - 544 built-in logos with fastfetch's colored art and palette overrides (`--logo`, `--logo-type small|spin|file|file-raw|data|data-raw|raw|command-raw|iterm|kitty-direct|kitty-icat|sixel|kitty|chafa`, `--logo-color-N`, `--logo-spin-speed-per-frame`/`-per-round`/`-tilt`/`-angle`, `--logo-position left|top|right|auto`, padding, width/height floors, `--chafa-*` options, image rendering via ImageMagick/Chafa and auto source detection)
 - Modules: BIOS, Board, Bootmgr, Btrfs, Chassis, CPUCache, CPUUsage, DateTime, DiskIO, NetIO, DNS, Editor, InitSystem, Loadavg, Camera, Custom, Command, Gamepad, Keyboard, Logo, Media, Monitor, Mouse, NPU, PhysicalDisk, PhysicalMemory, Player, PowerProfile, Processes, TerminalSize, TerminalTheme, TPM, Users, Version, Wallpaper, Zpool, LM, Brightness, Sound, Wifi, Bluetooth, BluetoothRadio, OpenCL, OpenGL, Vulkan, Codec, PublicIp, Weather, Top
@@ -44,7 +45,7 @@ For pre-AVX2 x86-64 machines build with `BLOOD_CPU=generic`:
 BLOOD_CPU=generic blood build bloodfetch.main -o bloodfetch --lto thin --opt 3
 ```
 
-`bench.sh` checks the fastfetch JSON schema and requires `bloodfetch` to beat fastfetch and rustfetch on the same host.
+`parity.sh` checks fastfetch 2.73.1 and rustfetch when available; override the references with `FASTFETCH_REF` and `RUSTFETCH_REF`. `bench.sh` checks the fastfetch JSON schema and requires `bloodfetch` to beat fastfetch and rustfetch on the same host.
 
 ## Layout
 
