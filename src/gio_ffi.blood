@@ -8,6 +8,7 @@ pub extern service Gio {
     fn dbus_property_string(dest: std.ffi.CStr, path: std.ffi.CStr, iface: std.ffi.CStr, prop: std.ffi.CStr, out: [u8]) -> i32 = "bf_dbus_property_string"
     fn gdbus_call_text(dest: std.ffi.CStr, path: std.ffi.CStr, iface: std.ffi.CStr, method: std.ffi.CStr, out: [u8]) -> i32 = "bf_gdbus_call_text"
     fn format_local_time(epoch_secs: i64, full: i32, out: [u8]) -> i32 = "bf_format_local_time"
+    fn local_wall_epoch(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> i64 = "bf_local_wall_epoch"
     fn time_age(birth_ms: u64, now_ms: u64, out: [u8]) -> i32 = "bf_time_age"
     fn datetime_fields(out: [u8]) -> i32 = "bf_datetime_fields"
     fn terminal_size() -> i64 = "bf_terminal_size"
@@ -120,6 +121,10 @@ pub fn datetime_fields_raw() -> str needs { Gio, std.mem.Arena } {
     let len: u64 = 0
     while len < buf.len() && buf[len] != 0 { len += 1 }
     std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn local_wall_epoch(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 needs { Gio } {
+    Gio.local_wall_epoch(year.to_i32(), month.to_i32(), day.to_i32(), hour.to_i32(), minute.to_i32(), second.to_i32())
 }
 
 pub fn time_age_raw(birth_ms: u64, now_ms: u64) -> str needs { Gio, std.mem.Arena } {

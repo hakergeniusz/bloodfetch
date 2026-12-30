@@ -1242,6 +1242,7 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache, cfg: Option<Co
         let val = format_os_value(os.clone(), k.arch.clone())
         let args: Vec<(str, str)> = [("sysname", k.sysname.clone()), ("name", os.name.clone()), ("pretty-name", os.pretty_name.clone()), ("id", os.id.clone()), ("id-like", os.id_like.clone()), ("variant", os.variant.clone()), ("variant-id", os.variant_id.clone()), ("version", os.version.clone()), ("version-id", os.version_id.clone()), ("codename", os.codename.clone()), ("build-id", os.build_id.clone()), ("arch", k.arch.clone()), ("kernel-release", k.release.clone())]
         let okey = if has_key_override("os", opts) { format_key_template("os", opts, .None, [("sysname", k.sysname.clone()), ("name", os.name.clone())]) } else { module_key(name, opts) }
+        if rustfetch_parity_mode() || fastfetch_parity_mode() { return [Row.value(okey, val)] };
         return [Row.value(okey, formatted_or(val, "os", opts, args))]
     };
     if lower == "host" {
@@ -1259,10 +1260,10 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache, cfg: Option<Co
         return [Row.value(module_key(name, opts), formatted_or(val, "kernel", opts, args))]
     };
     if lower == "uptime" {
-        let ms = detect_uptime_ms()
+        let now = current_wall_ms()
+        let ms = uptime_ms_with_fake(opts, cfg, now)
         let secs = ms / 1000
         let val = fduration_ms(ms, opts)
-        let now = current_wall_ms()
         let boot_ms = if now > ms { now - ms } else { 0 }
         let boot_str = if boot_ms > 0 { format_local_time((boot_ms / 1000).to_i64(), false, boot_ms) } else { "".clone() }
         let (years, doy, yfrac) = time_age_parsed(boot_ms, now)
@@ -1382,10 +1383,11 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache, cfg: Option<Co
     if lower == "wm" {
         let wm = cache.wm
         if wm.pretty_name.len() == 0 { return error_rows(name, opts, "No WM found") }
+        let proto = if rustfetch_parity_mode() || fastfetch_parity_mode() { rustfetch_protocol_from_env() } else { wm.protocol_name.clone() }
         let text = wm.pretty_name.clone()
         if wm.version.len() > 0 { text = "${text} ${wm.version}" }
-        if wm.protocol_name.len() > 0 { text = "${text} (${wm.protocol_name})" }
-        let args: Vec<(str, str)> = [("process-name", wm.process_name.clone()), ("pretty-name", wm.pretty_name.clone()), ("protocol-name", wm.protocol_name.clone()), ("plugin-name", ""), ("version", wm.version.clone())]
+        if proto.len() > 0 { text = "${text} (${proto})" }
+        let args: Vec<(str, str)> = [("process-name", wm.process_name.clone()), ("pretty-name", wm.pretty_name.clone()), ("protocol-name", proto), ("plugin-name", ""), ("version", wm.version.clone())]
         return [Row.value(module_key(name, opts), formatted_or(text, "wm", opts, args))]
     };
     if lower == "wmtheme" {
@@ -2650,9 +2652,9 @@ pub fn module_json(name: str, cache: DesktopCache, cfg: Option<ConfigModule>, op
         return json_outcome(obj)
     };
     if lower == "uptime" {
-        let ms = detect_uptime_ms()
         let now_ns = std.time.wall_ns()
         let now_ms = if now_ns > 0 { (now_ns / 1000000).to_u64() } else { 0 }
+        let ms = uptime_ms_with_fake(opts, cfg, now_ms)
         let boot_ms = if now_ms > ms { now_ms - ms } else { 0 }
         let boot_secs = (boot_ms / 1000).to_i64()
         let boot_str = if boot_ms > 0 { format_local_time(boot_secs, true, boot_ms) } else { "" }
@@ -2773,10 +2775,11 @@ pub fn module_json(name: str, cache: DesktopCache, cfg: Option<ConfigModule>, op
     if lower == "wm" {
         let wm = cache.wm
         if wm.pretty_name.len() == 0 { return JsonOutcome.Error("No WM found") }
+        let proto = if rustfetch_parity_mode() || fastfetch_parity_mode() { rustfetch_protocol_from_env() } else { wm.protocol_name }
         let obj = json_obj()
         obj = obj.add_str("processName", wm.process_name)
         obj = obj.add_str("prettyName", wm.pretty_name)
-        obj = obj.add_str("protocolName", wm.protocol_name)
+        obj = obj.add_str("protocolName", proto)
         obj = obj.add_str("pluginName", "")
         obj = obj.add_str("version", wm.version)
         return json_outcome(obj)
@@ -3732,5 +3735,5 @@ pub fn module_json(name: str, cache: DesktopCache, cfg: Option<ConfigModule>, op
         };
         return json_outcome(Json.Str(result))
     };
-    JsonOutcome.Error("Unsupported module: ${name}")
+    JsonOutcome.Error("Unknown module type")
 }

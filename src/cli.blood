@@ -77,6 +77,10 @@ pub struct Options {
     pub bright_color: bool
     pub hide_cursor: bool
     pub disable_linewrap: bool
+    pub disable_linewrap_explicit: bool
+    pub local_only: bool
+    pub uptime_fake: Option<str>
+    pub uptime_fake_boot_time: Option<str>
     pub show_stat: bool
     pub stat_ms: i64
     pub stat_entries: Vec<(u64, f64)>
@@ -204,6 +208,10 @@ pub fn default_options() -> Options {
         bright_color: true,
         hide_cursor: false,
         disable_linewrap: false,
+        disable_linewrap_explicit: false,
+        local_only: false,
+        uptime_fake: .None,
+        uptime_fake_boot_time: .None,
         show_stat: false,
         stat_ms: 0,
         stat_entries: [],
@@ -645,6 +653,9 @@ pub fn parse_args(args: [str]) -> Options fails { BadArg } {
             let v = next_value(args, i)
             if v is .Some(_) { i += 1 }
             opts.disable_linewrap = bool_value(v)
+            opts.disable_linewrap_explicit = true
+        } else if a == "--local-only" {
+            opts.local_only = true
         } else if a == "--hide-cursor" {
             let v = next_value(args, i)
             if v is .Some(_) { i += 1 }
@@ -999,6 +1010,12 @@ pub fn parse_args(args: [str]) -> Options fails { BadArg } {
             let value = require_str(args, i, raw.clone())?
             i += 1
             opts.format_overrides.push(("player".clone(), value))
+        } else if a == "--uptime-fake" {
+            opts.uptime_fake = .Some(require_str(args, i, raw.clone())?)
+            i += 1
+        } else if a == "--uptime-fake-boot-time" {
+            opts.uptime_fake_boot_time = .Some(require_str(args, i, raw.clone())?)
+            i += 1
         } else if a == "--config" || a == "-c" {
             let v = next_value(args, i)
             if v is .None {

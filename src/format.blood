@@ -33,9 +33,7 @@ pub fn color_enabled(
             if clicolor is .Some(value) && value == "0" {
                 return false
             };
-            if term is .Some(value) && value == "dumb" {
-                return false
-            };
+            let _ = term;
             tty
         },
     }

@@ -128,6 +128,14 @@ pub struct ConfigModule {
     pub gamepad_ignores: Vec<str>
     pub bluetooth_show_disconnected: bool
     pub bluetooth_show_type: str
+    pub fake_uptime_set: bool
+    pub fake_uptime_kind: str
+    pub fake_uptime_str: str
+    pub fake_uptime_num: f64
+    pub fake_boot_set: bool
+    pub fake_boot_kind: str
+    pub fake_boot_str: str
+    pub fake_boot_num: f64
 }
 
 pub fn default_config_module(name: str) -> ConfigModule {
@@ -259,6 +267,14 @@ pub fn default_config_module(name: str) -> ConfigModule {
         gamepad_ignores: [],
         bluetooth_show_disconnected: false,
         bluetooth_show_type: "both".clone(),
+        fake_uptime_set: false,
+        fake_uptime_kind: "none".clone(),
+        fake_uptime_str: "".clone(),
+        fake_uptime_num: 0.0,
+        fake_boot_set: false,
+        fake_boot_kind: "none".clone(),
+        fake_boot_str: "".clone(),
+        fake_boot_num: 0.0,
     };
     if name == "PhysicalDisk" { cm.temp_green = 50; cm.temp_yellow = 70 };
     cm
@@ -555,6 +571,60 @@ pub fn load_config_modules_text(text: str) -> Vec<ConfigModule> needs { std.mem.
             let vk = try { v.kind()? } catch { std.json.Bad { .. } => continue }
             if k == "type" && vk == std.json.Kind.Str {
                 cm.name = try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() }
+            } else if k == "fakeUptime" {
+                cm.fake_uptime_set = true
+                if vk == std.json.Kind.Str {
+                    cm.fake_uptime_kind = "str".clone()
+                    cm.fake_uptime_str = try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() }
+                } else if vk == std.json.Kind.Number {
+                    let io = cfg_int_opt(v)
+                    if io is .Some(iv) {
+                        if iv >= 0 {
+                            cm.fake_uptime_kind = "int".clone()
+                            cm.fake_uptime_num = iv.to_f64()
+                        } else { cm.fake_uptime_kind = "bad".clone() }
+                    } else {
+                        let uo = cfg_uint_opt(v)
+                        if uo is .Some(uv) {
+                            cm.fake_uptime_kind = "uint".clone()
+                            cm.fake_uptime_num = uv.to_f64()
+                        } else {
+                            let fo = cfg_num_opt(v)
+                            if fo is .Some(fv) {
+                                cm.fake_uptime_kind = "float".clone()
+                                cm.fake_uptime_num = fv
+                            } else { cm.fake_uptime_kind = "bad".clone() }
+                        }
+                    }
+                } else { cm.fake_uptime_kind = "bad".clone() }
+            } else if k == "fakeBootTime" {
+                cm.fake_boot_set = true
+                if vk == std.json.Kind.Str {
+                    cm.fake_boot_kind = "str".clone()
+                    cm.fake_boot_str = try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() }
+                } else if vk == std.json.Kind.Number {
+                    let io = cfg_int_opt(v)
+                    if io is .Some(iv) {
+                        if iv > 0 {
+                            cm.fake_boot_kind = "int".clone()
+                            cm.fake_boot_num = iv.to_f64()
+                        } else { cm.fake_boot_kind = "bad".clone() }
+                    } else {
+                        let uo = cfg_uint_opt(v)
+                        if uo is .Some(uv) {
+                            if uv > 0 {
+                                cm.fake_boot_kind = "uint".clone()
+                                cm.fake_boot_num = uv.to_f64()
+                            } else { cm.fake_boot_kind = "bad".clone() }
+                        } else {
+                            let fo = cfg_num_opt(v)
+                            if fo is .Some(fv) {
+                                cm.fake_boot_kind = "float".clone()
+                                cm.fake_boot_num = fv
+                            } else { cm.fake_boot_kind = "bad".clone() }
+                        }
+                    }
+                } else { cm.fake_boot_kind = "bad".clone() }
             } else if k == "format" && vk == std.json.Kind.Str {
                 cm.format = .Some(try { v.as_str()? } catch { std.json.Bad { .. } => "".clone() })
             } else if k == "key" && vk == std.json.Kind.Str {
@@ -1986,7 +2056,7 @@ pub fn apply_config_root_text(text: str, opts: Options) -> Options needs { std.m
             let bc = try { d.opt_bool("brightColor")? } catch { std.json.Bad { .. } => .None }
             if bc is .Some(v) { o.bright_color = v };
             let dl = try { d.opt_bool("disableLinewrap")? } catch { std.json.Bad { .. } => .None }
-            if dl is .Some(v) { o.disable_linewrap = v };
+            if dl is .Some(v) { o.disable_linewrap = v; o.disable_linewrap_explicit = true };
             let hc = try { d.opt_bool("hideCursor")? } catch { std.json.Bad { .. } => .None }
             if hc is .Some(v) { o.hide_cursor = v };
             let stat = try { d.opt_i64("stat")? } catch { std.json.Bad { .. } => .None }

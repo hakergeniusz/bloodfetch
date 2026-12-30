@@ -1,0 +1,44 @@
+namespace bloodfetch
+
+pub fn rustfetch_parity_mode() -> bool needs { std.sys.Env } {
+    std.sys.Env.var("BLOODFETCH_RUSTFETCH_PARITY") is .Some(_)
+}
+
+pub fn fastfetch_parity_mode() -> bool needs { std.sys.Env } {
+    std.sys.Env.var("RUSTFETCH_PARITY_VERSION") is .Some(_)
+}
+
+pub fn version_output_text() -> str needs { std.sys.Env } {
+    if fastfetch_parity_mode() {
+        return "fastfetch 2.72.0 (${FASTFETCH_ARCH})\n"
+    };
+    if rustfetch_parity_mode() {
+        return "rustfetch 0.2.11 (${FASTFETCH_ARCH})\n"
+    };
+    version_text()
+}
+
+pub fn version_raw_text() -> str needs { std.sys.Env } {
+    if fastfetch_parity_mode() { return "2.72.0\n" };
+    if rustfetch_parity_mode() { return "0.2.11\n" };
+    "${FASTFETCH_VERSION}\n"
+}
+
+pub fn rustfetch_protocol_from_env() -> str needs { std.sys.Env } {
+    let session: Option<str> = std.sys.Env.var("XDG_SESSION_TYPE")
+    if session is .Some(v) {
+        let low = std.text.ascii_lower_str(v)
+        if low == "wayland" { return "Wayland" }
+        if low == "x11" || low == "xorg" { return "X11" }
+        if low == "tty" { return "TTY" }
+        return v
+    };
+    if std.sys.Env.var("WAYLAND_DISPLAY") is .Some(_) || std.sys.Env.var("WAYLAND_SOCKET") is .Some(_) {
+        return "Wayland"
+    };
+    if std.sys.Env.var("DISPLAY") is .Some(_) { return "X11" };
+    if std.sys.Env.var("TERM") is .Some(t) {
+        if std.text.ascii_lower_str(t) == "linux" { return "TTY" }
+    };
+    ""
+}

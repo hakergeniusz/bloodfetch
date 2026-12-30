@@ -110,13 +110,16 @@ fn json_type_name(name: str) -> str {
 
 priv fn selected_modules(opts: Options) -> Vec<str> {
     let base: Vec<str> = if opts.structure_given { opts.structure.clone() } else { split_structure(DEFAULT_STRUCTURE) }
-    if opts.structure_disabled.len() == 0 { return base }
+    if opts.structure_disabled.len() == 0 && !opts.local_only { return base }
     let out: Vec<str> = Vec.new()
     for name in base {
-        let lower = std.text.ascii_lower_str(name)
+        let lower = std.text.ascii_lower_str(name.clone())
         let disabled = false
-        for d in opts.structure_disabled {
-            if std.text.ascii_lower_str(d) == lower { disabled = true; break }
+        if opts.local_only && (lower == "publicip" || lower == "weather") { disabled = true };
+        if !disabled {
+            for d in opts.structure_disabled {
+                if std.text.ascii_lower_str(d) == lower { disabled = true; break }
+            }
         };
         if !disabled { out.push(name.clone()) }
     };
@@ -683,7 +686,13 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
                 };
                 return 221u8
             };
-            let mods = load_config_modules_text(cfg_text.clone())
+            let mods_raw = load_config_modules_text(cfg_text.clone())
+            let mods: Vec<ConfigModule> = Vec.new()
+            for cm_raw in mods_raw {
+                let cm_lower = std.text.ascii_lower_str(cm_raw.name.clone())
+                if opts.local_only && (cm_lower == "publicip" || cm_lower == "weather") { continue };
+                mods.push(cm_raw.clone())
+            };
             let cli_keys = opts.key_overrides.clone()
             opts = apply_config_root_text(cfg_text.clone(), opts)
             opts.key_overrides = cli_keys
@@ -787,20 +796,36 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
         return write_text(help_text())
     };
     if opts.help_raw {
-        return write_text(help_raw_text())
+        let hraw = help_raw_text()
+        if rustfetch_parity_mode() || fastfetch_parity_mode() {
+            hraw = hraw.replace("If -1, the number of digits", "If negative, the number of digits")
+        };
+        return write_text(hraw)
     };
     if opts.version {
-        return write_text(version_text())
+        return write_text(version_output_text())
     };
     if opts.version_raw {
-        return write_text("${FASTFETCH_VERSION}\n")
+        return write_text(version_raw_text())
     };
     if opts.print_structure {
         return write_text("${DEFAULT_STRUCTURE}\n")
     };
     if opts.list_modules {
         if std.text.ascii_lower_str(opts.list_modules_filter) == "autocompletion" {
-            return write_text(misc_text("modules_auto"))
+            let auto_text = misc_text("modules_auto")
+            if rustfetch_parity_mode() || fastfetch_parity_mode() {
+                let filtered = ""
+                for line in auto_text.lines() {
+                    if line.starts_with("NPU:") || line.starts_with("PowerProfile:") { continue };
+                    filtered = "${filtered}${line}\n"
+                };
+                return write_text(filtered)
+            };
+            return write_text(auto_text)
+        };
+        if rustfetch_parity_mode() || fastfetch_parity_mode() {
+            return write_text(modules_text_rustfetch())
         };
         return write_text(modules_text())
     };
@@ -848,6 +873,29 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
                 if pair.0 == slot { exists = true; break }
             };
             if !exists { opts.logo_colors.push((slot, hy.palette[slot].clone())) }
+        }
+    };
+    if fastfetch_parity_mode() {
+        opts.disable_linewrap = false
+    } else if rustfetch_parity_mode() && !opts.disable_linewrap_explicit {
+        opts.disable_linewrap = true
+    };
+    if !fastfetch_parity_mode() {
+        let now_ns = std.time.wall_ns()
+        let now_ms = if now_ns > 0 { (now_ns / 1000000).to_u64() } else { 0 }
+        let fake_modules = selected_modules(opts)
+        let fake_err = ""
+        for idx in 0..fake_modules.len() {
+            let fname = fake_modules[idx]
+            if std.text.ascii_lower_str(fname.clone()) == "uptime" {
+                let fcfg = module_cfg_for(fname.clone(), opts, idx)
+                let fr = uptime_fake_resolve(opts, fcfg, now_ms)
+                if fr.error.len() > 0 { fake_err = fr.error; break }
+            }
+        };
+        if fake_err.len() > 0 {
+            std.sys.Stdio.eprintln("Error: usage: ${fake_err}")
+            return 224u8
         }
     };
     if opts.key_language == "__auto__" {

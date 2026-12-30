@@ -1,2 +1,4 @@
 /bloodfetch
 /.blood/
+
+/tests/rustfetch/target/

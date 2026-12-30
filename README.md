@@ -5,7 +5,7 @@ Fastfetch-parity system fetch written in Blood, derived from Ross Bratton's `bfe
 ## Parity
 
 - fastfetch 2.73.1 default structure byte-for-byte, including colors, logo palettes, percent thresholds and key alignment: Title, Separator, OS, Host, Kernel, Uptime, Packages, Shell, Display, DE, WM, WMTheme, Theme, Icons, Font, Cursor, Terminal, TerminalFont, CPU, GPU, Memory, Swap, Disk, LocalIp, Battery, PowerAdapter, Locale, Break, Colors
-- rustfetch parity target (`RUSTFETCH_REF`, defaults to `rustfetch` on `PATH`): shared CLI output, logos, module list coverage, shared extra modules, default text, JSON and HyFetch features (when the reference supports them) are checked against rustfetch 0.2.x as well as fastfetch 2.73.1. rustfetch-specific 2.72-era differences and fastfetch 2.73.1-only surfaces (self-identifying version, NPU/PowerProfile/Wallpaper, camera metadata, WM protocol suffix, per-module config format/key) stay governed by fastfetch
+- rustfetch parity target (`RUSTFETCH_REF`, defaults to `rustfetch` on `PATH`): shared CLI output, logos, module list coverage, shared extra modules, default text, JSON and HyFetch features (when the reference supports them) are checked against rustfetch 0.2.x as well as fastfetch 2.73.1. Setting `BLOODFETCH_RUSTFETCH_PARITY=1` switches identity, linewrap default, module list, WM environment protocol, OS config format behavior and rustfetch-only options (`--local-only`, fake uptime, HyFetch) to byte-for-byte rustfetch 0.2.11 compatibility. Without it, standard bloodfetch keeps fastfetch 2.73.1 behavior. The copied rustfetch integration suite lives under `tests/rustfetch/` and passes in both modes
 - HyFetch features from rustfetch: `--hyfetch-preset` (134 vendored presets, comma lists and `random`), `--hyfetch-mode` (`24bit`/`8bit` aliases), `--hyfetch-lightness`, `logo.hyfetch` config with `preset`/`mode`/`lightness`/`customPresets`, and per-line flag gradients for builtin, data and file logos
 - JSON module schema matching fastfetch 2.73.1 (`--format json`)
 - 544 built-in logos with fastfetch's colored art and palette overrides (`--logo`, `--logo-type small|spin|file|file-raw|data|data-raw|raw|command-raw|iterm|kitty-direct|kitty-icat|sixel|kitty|chafa`, `--logo-color-N`, `--logo-spin-speed-per-frame`/`-per-round`/`-tilt`/`-angle`, `--logo-position left|top|right|auto`, padding, width/height floors, `--chafa-*` options, image rendering via ImageMagick/Chafa and auto source detection)
@@ -46,7 +46,16 @@ For pre-AVX2 x86-64 machines build with `BLOOD_CPU=generic`:
 BLOOD_CPU=generic blood build bloodfetch.main -o bloodfetch --lto thin --opt 3
 ```
 
-`parity.sh` checks fastfetch 2.73.1 and rustfetch when available; override the references with `FASTFETCH_REF` and `RUSTFETCH_REF`. `bench.sh` checks the fastfetch JSON schema and requires `bloodfetch` to beat fastfetch and rustfetch on the same host.
+`parity.sh` checks fastfetch 2.73.1 and rustfetch when available; override the references with `FASTFETCH_REF` and `RUSTFETCH_REF`. The rustfetch test suite is copied under `tests/rustfetch/`:
+
+```sh
+cargo test --manifest-path tests/rustfetch/Cargo.toml
+BLOODFETCH_RUSTFETCH_PARITY=1 cargo test --manifest-path tests/rustfetch/Cargo.toml
+```
+
+Standard mode keeps bloodfetch defaults (fastfetch 2.73.1 behavior, with rustfetch-only features available where they do not conflict); the env var mode checks byte-for-byte rustfetch 0.2.11 output. Set `BLOODFETCH_BIN` to point the copied suite at a different binary.
+
+`bench.sh` checks the fastfetch JSON schema and requires `bloodfetch` to beat fastfetch and rustfetch on the same host.
 
 ## Layout
 

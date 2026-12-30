@@ -228,6 +228,25 @@ int bf_format_local_time(long long epoch_secs, int full, char *out, unsigned lon
     return 1;
 }
 
+long long bf_local_wall_epoch(int year, int month, int day, int hour, int minute, int second) {
+    struct tm tm;
+    memset(&tm, 0, sizeof(tm));
+    tm.tm_year = year - 1900;
+    tm.tm_mon = month - 1;
+    tm.tm_mday = day;
+    tm.tm_hour = hour;
+    tm.tm_min = minute;
+    tm.tm_sec = second;
+    tm.tm_isdst = -1;
+    time_t t = mktime(&tm);
+    if (t <= 0) return 0;
+    struct tm back;
+    if (!localtime_r(&t, &back)) return 0;
+    if (back.tm_year != year - 1900 || back.tm_mon != month - 1 || back.tm_mday != day ||
+        back.tm_hour != hour || back.tm_min != minute || back.tm_sec != second) return 0;
+    return (long long)t;
+}
+
 int bf_time_age(unsigned long long birth_ms, unsigned long long now_ms, char *out, unsigned long cap) {
     if (!out || cap == 0) return 0;
     out[0] = 0;
