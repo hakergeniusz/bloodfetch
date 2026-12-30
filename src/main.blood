@@ -356,6 +356,14 @@ fn logo_from_text_content(content: str, do_replace: bool, opts: Options) -> Logo
         let hp = head0.split("\t")
         if hp.len() >= 2 { kc = hp[0].clone(); tc = hp[1].clone() }
     };
+    if do_replace && opts.hyfetch_enabled && opts.color && content.len() > 0 {
+        let merged = pal.clone()
+        for pair in opts.logo_colors {
+            if pair.0 < 9 { merged[pair.0] = pair.1.clone() }
+        };
+        let rewritten = hyfetch_rewrite_art(content, opts.hyfetch_full.clone(), merged.clone())
+        return text_logo_parse(rewritten, do_replace, opts, merged, kc, tc)
+    };
     text_logo_parse(content, do_replace, opts, pal, kc, tc)
 }
 
@@ -825,6 +833,23 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
     if opts.list_data_paths {
         return write_text(data_paths_text())
     };
+    let hy = hyfetch_resolve(opts)
+    if !hy.ok {
+        std.sys.Stdio.eprintln("Error: ${hy.error}")
+        return 221u8
+    };
+    if hy.full.len() > 0 {
+        opts.hyfetch_enabled = true
+        opts.hyfetch_palette = hy.palette.clone()
+        opts.hyfetch_full = hy.full.clone()
+        for slot in 0..hy.palette.len() {
+            let exists = false
+            for pair in opts.logo_colors {
+                if pair.0 == slot { exists = true; break }
+            };
+            if !exists { opts.logo_colors.push((slot, hy.palette[slot].clone())) }
+        }
+    };
     if opts.key_language == "__auto__" {
         let raw = first_env(["LC_ALL", "LANG", "LC_TIME"])
         let code = try { resolve_language_code(raw, true)? } catch { BadArg { .. } => "en".clone() }
@@ -1128,6 +1153,10 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Host, std.sys.Env, std.sys.Fs, 
     };
     if opts.logo_colors.len() > 0 && logo_opt is .Some(lg0) {
         let lg1 = recolor_logo(lg0.clone(), opts.logo_colors.clone(), opts.bright_color)
+        logo_opt = .Some(lg1)
+    };
+    if opts.hyfetch_enabled && opts.color && logo_opt is .Some(lg0) {
+        let lg1 = apply_hyfetch_logo(lg0.clone(), opts.hyfetch_full.clone(), opts.logo_colors.clone(), opts.bright_color)
         logo_opt = .Some(lg1)
     };
     if opts.color && logo_opt is .Some(lg) {

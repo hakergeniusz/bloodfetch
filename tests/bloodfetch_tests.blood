@@ -202,3 +202,26 @@ test "module key override picks configured key" {
         assert module_key("memory", o) == "Memory"
     } }
 }
+
+test "hyfetch hex and mode parsing" {
+    assert (hyfetch_parse_hex("#E50000") ?? 0) == 0xE50000
+    assert (hyfetch_parse_hex("E50000") ?? 0) == 0xE50000
+    assert (hyfetch_parse_hex("#F00") ?? 0) == 0xFF0000
+    assert hyfetch_parse_hex("#FF") is .None
+    assert hyfetch_parse_hex("#GGGGGG") is .None
+    assert hyfetch_parse_mode("RGB") == "24bit"
+    assert hyfetch_parse_mode("Ansi256") == "8bit"
+    assert hyfetch_parse_mode("16bit") == ""
+}
+
+test "hyfetch gradient spread matches upstream weights" {
+    let tg = hyfetch_with_length_indices(5, 19)
+    assert tg.len() == 19
+    assert tg[0] == 0 && tg[3] == 0 && tg[4] == 1 && tg[10] == 2 && tg[18] == 4
+    let progress = hyfetch_with_length_indices(11, 4)
+    assert progress.len() == 4
+    assert progress[0] == 0 && progress[1] == 1 && progress[2] == 9 && progress[3] == 10
+    let full: Vec<str> = ["38;2;1;2;3", "38;2;4;5;6"]
+    let pal: Vec<str> = ["38;2;1;2;3", "38;2;4;5;6"]
+    assert hyfetch_rewrite_art("$1 A $$ $2\nB", full, pal) == "$1 A $$ \n$2B"
+}

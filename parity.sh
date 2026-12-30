@@ -35,6 +35,29 @@ compare_with() {
 compare_args() { compare_with "$REF" "$@"; }
 compare_rf_args() { compare_with "$RUSTFETCH_REF" "$@"; }
 
+compare_rf_tty() {
+    local label=$1; shift
+    if ! command -v script >/dev/null 2>&1; then
+        echo "SKIP: $label (script not found)"
+        return
+    fi
+    local q_ours q_ref a
+    q_ours=$(printf '%q' "$BIN")
+    q_ref=$(printf '%q' "$RUSTFETCH_REF")
+    for a in "$@"; do
+        q_ours="${q_ours} $(printf '%q' "$a")"
+        q_ref="${q_ref} $(printf '%q' "$a")"
+    done
+    local env_cmd="env -u NO_COLOR -u FORCE_COLOR -u CLICOLOR_FORCE -u CLICOLOR TERM=xterm-256color"
+    script -qec "${env_cmd} ${q_ours}" /dev/null >"$TMP/ours.tty" 2>&1 || true
+    script -qec "${env_cmd} ${q_ref}" /dev/null >"$TMP/ref.tty" 2>&1 || true
+    if cmp -s "$TMP/ref.tty" "$TMP/ours.tty"; then
+        ok "$label"
+    else
+        bad "$label" "$(diff -u "$TMP/ref.tty" "$TMP/ours.tty" | head -40)"
+    fi
+}
+
 compare_args "--help" --help
 compare_args "--version" --version
 compare_args "--version-raw" --version-raw
@@ -193,6 +216,24 @@ for x, y in zip(a, b):
         raise SystemExit(f"JSON mismatch for {t}: rustfetch={x} ours={y}")
 PY
     then ok "rustfetch JSON module schema"; else bad "rustfetch JSON module schema differs"; fi
+
+    if "$RUSTFETCH_REF" --hyfetch-preset transgender --logo none --structure Separator --pipe >/dev/null 2>&1; then
+        cat >"$TMP/hycfg.json" <<'JSON'
+{"logo":{"hyfetch":{"preset":"myflag","mode":"8bit","lightness":0.5,"customPresets":{"myflag":["#abc","#def"]}}},"modules":[{"type":"os","format":"{name}"}]}
+JSON
+        printf '%s\n' '{"logo":{"hyfetch":{"preset":"rainbow","oops":1}}}' >"$TMP/hybad.json"
+        compare_rf_args "hyfetch unknown preset" --hyfetch-preset no-such-flag --structure Separator
+        compare_rf_args "hyfetch bad lightness" --hyfetch-lightness 1.5 --hyfetch-preset transgender --structure Separator
+        compare_rf_args "hyfetch bad mode" --hyfetch-mode 24-bit --hyfetch-preset transgender --structure Separator
+        compare_rf_args "hyfetch config error" -c "$TMP/hybad.json" --structure Separator
+        compare_rf_args "hyfetch pipe inert" --hyfetch-preset transgender --logo arch --pipe --structure OS
+        compare_rf_tty "hyfetch transgender gradient" --disable-linewrap true --structure Separator --logo arch --hyfetch-preset transgender
+        compare_rf_tty "hyfetch progress raw gradient" --disable-linewrap true --structure Separator --logo arch --hyfetch-preset progress
+        compare_rf_tty "hyfetch 8bit lightness and override" --disable-linewrap true --structure Separator --logo arch --hyfetch-preset rainbow --hyfetch-mode 8bit --hyfetch-lightness 0.4 --logo-color-1 '#FF0000'
+        compare_rf_tty "hyfetch custom preset config" --disable-linewrap true --structure Separator --logo arch -c "$TMP/hycfg.json"
+    else
+        echo "SKIP: hyfetch parity (rustfetch reference has no HyFetch flags)"
+    fi
 else
     echo "SKIP: rustfetch parity (rustfetch not found; set RUSTFETCH_REF)"
 fi

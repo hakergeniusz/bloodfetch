@@ -1063,6 +1063,169 @@ fn validate_space_unit_field(v: std.json.Cursor) -> str {
     cfg_enum_error(v, "default|always|never", 0, 2)
 }
 
+fn hyfetch_cfg_error(key: str, message: str) -> str {
+    "JsonConfig Error (logo.hyfetch.${key}): ${message}"
+}
+
+fn validate_hyfetch_cfg(v: std.json.Cursor) -> str needs { std.mem.Arena } {
+    if cfg_kind_of(v) != std.json.Kind.Object {
+        return "JsonConfig Error (logo.hyfetch): Property 'logo.hyfetch' must be an object"
+    }
+    let cur = v
+    loop {
+        let fo = try { cur.next_field()? } catch { std.json.Bad { .. } => .None }
+        if fo is .None { break };
+        let f = fo ?? continue
+        let k = try { f.key_str()? } catch { std.json.Bad { .. } => continue }
+        let fv = f.value
+        if k == "preset" {
+            let fk = cfg_kind_of(fv)
+            if fk == std.json.Kind.Str {
+            } else if fk == std.json.Kind.Array {
+                let ac = fv
+                loop {
+                    let eo = try { ac.next_elem()? } catch { std.json.Bad { .. } => .None }
+                    if eo is .None { break };
+                    let el = eo ?? ac
+                    if cfg_kind_of(el) != std.json.Kind.Str {
+                        return hyfetch_cfg_error("preset", "Property 'logo.hyfetch.preset' must be a string or an array of strings")
+                    }
+                }
+            } else {
+                return hyfetch_cfg_error("preset", "Property 'logo.hyfetch.preset' must be a string or an array of strings")
+            }
+        } else if k == "mode" {
+            if cfg_kind_of(fv) != std.json.Kind.Str {
+                return hyfetch_cfg_error("mode", "Property 'logo.hyfetch.mode' must be a string")
+            };
+            let ms = try { fv.as_str()? } catch { std.json.Bad { .. } => "" }
+            if hyfetch_parse_mode(ms).len() == 0 {
+                return hyfetch_cfg_error("mode", "Property 'logo.hyfetch.mode' must be 24bit, rgb, truecolor, 8bit, ansi256 or 256color")
+            }
+        } else if k == "lightness" {
+            let fk = cfg_kind_of(fv)
+            if fk != std.json.Kind.Null {
+                let n = cfg_num_opt(fv)
+                if n is .None || !std.f64.is_finite(n ?? 0.0) || (n ?? 0.0) < 0.0 || (n ?? 0.0) > 1.0 {
+                    return hyfetch_cfg_error("lightness", "Property 'logo.hyfetch.lightness' must be a number between 0 and 1 or null")
+                }
+            }
+        } else if k == "customPresets" {
+            if cfg_kind_of(fv) != std.json.Kind.Object {
+                return hyfetch_cfg_error("customPresets", "Property 'logo.hyfetch.customPresets' must be an object")
+            };
+            let cc = fv
+            loop {
+                let cfo = try { cc.next_field()? } catch { std.json.Bad { .. } => .None }
+                if cfo is .None { break };
+                let cf = cfo ?? continue
+                let cname = try { cf.key_str()? } catch { std.json.Bad { .. } => continue }
+                if cname == "random" {
+                    return hyfetch_cfg_error("customPresets", "reserved preset name: random")
+                };
+                if cfg_kind_of(cf.value) != std.json.Kind.Array {
+                    return hyfetch_cfg_error("customPresets", "Custom preset colors must be an array of hex strings")
+                };
+                let ac = cf.value
+                let count: u64 = 0
+                loop {
+                    let eo = try { ac.next_elem()? } catch { std.json.Bad { .. } => .None }
+                    if eo is .None { break };
+                    let el = eo ?? ac
+                    if cfg_kind_of(el) != std.json.Kind.Str {
+                        return hyfetch_cfg_error("customPresets", "Custom preset colors must be an array of hex strings")
+                    };
+                    let hex = try { el.as_str()? } catch { std.json.Bad { .. } => "" }
+                    if hyfetch_parse_hex(hex).is_none() {
+                        return hyfetch_cfg_error("customPresets", "invalid hex color: ${hex}")
+                    };
+                    count += 1
+                };
+                if count == 0 {
+                    return hyfetch_cfg_error("customPresets", "a custom preset must contain at least one color")
+                }
+            }
+        } else {
+            return hyfetch_cfg_error(k.clone(), "Unknown logo.hyfetch key")
+        }
+    };
+    ""
+}
+
+fn apply_hyfetch_cfg(lf: std.json.Cursor, o: Options) -> Options needs { std.mem.Arena } {
+    let opts = o.clone()
+    let ho = try { lf.opt_field("hyfetch")? } catch { std.json.Bad { .. } => .None }
+    if ho is .None { return opts };
+    let h = ho ?? lf
+    let cur = h
+    loop {
+        let fo = try { cur.next_field()? } catch { std.json.Bad { .. } => .None }
+        if fo is .None { break };
+        let f = fo ?? continue
+        let k = try { f.key_str()? } catch { std.json.Bad { .. } => continue }
+        let fv = f.value
+        if k == "preset" {
+            let names: Vec<str> = Vec.new()
+            let fk = cfg_kind_of(fv)
+            if fk == std.json.Kind.Str {
+                let s = try { fv.as_str()? } catch { std.json.Bad { .. } => "" }
+                for n in hyfetch_split_names(s) { names.push(n.clone()) }
+            } else if fk == std.json.Kind.Array {
+                let ac = fv
+                loop {
+                    let eo = try { ac.next_elem()? } catch { std.json.Bad { .. } => .None }
+                    if eo is .None { break };
+                    let el = eo ?? ac
+                    if cfg_kind_of(el) == std.json.Kind.Str {
+                        let s = try { el.as_str()? } catch { std.json.Bad { .. } => "" }
+                        for n in hyfetch_split_names(s) { names.push(n.clone()) }
+                    }
+                }
+            };
+            if !opts.hyfetch_presets_cli { opts.hyfetch_presets = names }
+        } else if k == "mode" {
+            if !opts.hyfetch_mode_cli {
+                let s = try { fv.as_str()? } catch { std.json.Bad { .. } => "" }
+                let m = hyfetch_parse_mode(s)
+                if m.len() > 0 { opts.hyfetch_mode = m }
+            }
+        } else if k == "lightness" {
+            if !opts.hyfetch_lightness_cli {
+                if cfg_kind_of(fv) == std.json.Kind.Null {
+                    opts.hyfetch_lightness = .None
+                } else {
+                    let n = cfg_num_opt(fv)
+                    if n is .Some(nv) { opts.hyfetch_lightness = .Some(nv) }
+                }
+            }
+        } else if k == "customPresets" {
+            let custom: Vec<(str, Vec<u64>)> = Vec.new()
+            let cc = fv
+            loop {
+                let cfo = try { cc.next_field()? } catch { std.json.Bad { .. } => .None }
+                if cfo is .None { break };
+                let cf = cfo ?? continue
+                let cname = try { cf.key_str()? } catch { std.json.Bad { .. } => continue }
+                let cols: Vec<u64> = Vec.new()
+                let ac = cf.value
+                loop {
+                    let eo = try { ac.next_elem()? } catch { std.json.Bad { .. } => .None }
+                    if eo is .None { break };
+                    let el = eo ?? ac
+                    if cfg_kind_of(el) == std.json.Kind.Str {
+                        let hex = try { el.as_str()? } catch { std.json.Bad { .. } => "" }
+                        let col = hyfetch_parse_hex(hex) ?? 0
+                        cols.push(col)
+                    }
+                };
+                custom.push((cname.clone(), cols))
+            };
+            opts.hyfetch_custom = custom
+        }
+    };
+    opts
+}
+
 fn validate_logo_cfg(root: std.json.Cursor) -> str needs { std.mem.Arena } {
     let lo = cfg_field(root, "logo")
     if lo is .None { return "" }
@@ -1154,6 +1317,9 @@ fn validate_logo_cfg(root: std.json.Cursor) -> str needs { std.mem.Arena } {
             err = cfg_enum_error(v, "left|top|right|auto", 0, 3)
         } else if k == "animationFrame" {
             if cfg_int_opt(v) is .None { err = "Property 'logo.animationFrame' must be an integer" }
+        } else if k == "hyfetch" {
+            let herr = validate_hyfetch_cfg(v)
+            if herr.len() > 0 { return herr }
         } else if k == "spin" {
             if cfg_kind_of(v) != std.json.Kind.Object {
                 err = "Property 'logo.spin' must be an object"
@@ -1727,6 +1893,7 @@ pub fn apply_config_root_text(text: str, opts: Options) -> Options needs { std.m
                     }
                 }
             };
+            o = apply_hyfetch_cfg(lf, o)
             let par = try { lf.opt_bool("preserveAspectRatio")? } catch { std.json.Bad { .. } => .None }
             if par is .Some(v) { o.logo_preserve_aspect_ratio = v };
             let cache_opt = try { lf.opt_field("cache")? } catch { std.json.Bad { .. } => .None }

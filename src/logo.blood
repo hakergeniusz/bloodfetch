@@ -381,6 +381,113 @@ pub fn recolor_logo(lg: Logo, overrides: Vec<(u64, str)>, bright: bool) -> Logo 
 }
 
 
+fn logo_template_palette_with(name: str, overrides: Vec<(u64, str)>) -> Vec<str> needs { Gio, std.mem.Arena } {
+    let palette: Vec<str> = ["", "", "", "", "", "", "", "", ""]
+    let payload = logo_template_lookup(name)
+    if payload.len() > 0 {
+        let nl_o: Option<u64> = try { .Some(payload.find("\n")?) } catch { std.NotFound { .. } => .None }
+        if nl_o is .Some(nl) {
+            let header_slice = payload[0..nl].clone()
+            let header = header_slice.split("\t")
+            for i in 1..header.len() {
+                if i - 1 < 9 { palette[i - 1] = header[i].clone() }
+            }
+        }
+    };
+    for pair in overrides {
+        if pair.0 < 9 { palette[pair.0] = pair.1.clone() }
+    };
+    palette
+}
+
+fn hyfetch_split_lines(art: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < art.len() {
+        if art.byte(i) == '\n' {
+            out.push(art[start..i].clone())
+            start = i + 1
+        };
+        i += 1
+    };
+    out.push(art[start..art.len()].clone())
+    out
+}
+
+pub fn hyfetch_rewrite_art(art: str, full: Vec<str>, palette: Vec<str>) -> str {
+    if full.len() == 0 { return art.clone() }
+    let lines = hyfetch_split_lines(art)
+    let assignment = hyfetch_with_length_indices(full.len(), lines.len())
+    let raw_mode = full.len() > 9
+    let slots: Vec<u64> = Vec.new()
+    if !raw_mode {
+        for fi in 0..full.len() {
+            let color = full[fi]
+            let found: u64 = 1
+            for pi in 0..palette.len() {
+                if palette[pi] == color {
+                    found = pi + 1
+                    break
+                }
+            };
+            slots.push(found)
+        }
+    };
+    let out_lines: Vec<str> = Vec.new()
+    for li in 0..lines.len() {
+        let raw = lines[li]
+        let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+        let ci = if li < assignment.len() { assignment[li] } else { 0u64 }
+        if raw_mode {
+            let code = if ci < full.len() { full[ci].clone() } else { "".clone() }
+            buf.push_str("\x1b[")
+            buf.push_str(code)
+            buf.push_byte('m')
+        } else {
+            buf.push_byte('$')
+            let slot = if ci < slots.len() { slots[ci] } else { 1u64 }
+            buf.push_byte((48u64 + slot).to_u8())
+        };
+        let i: u64 = 0
+        while i < raw.len() {
+            let c = raw.byte(i)
+            if c == '$' && i + 1 < raw.len() {
+                let nxt = raw.byte(i + 1)
+                if nxt == '$' {
+                    buf.push_byte('$')
+                    buf.push_byte('$')
+                    i += 2
+                    continue
+                } else if nxt >= '0' && nxt <= '9' {
+                    i += 2
+                    continue
+                }
+            };
+            buf.push_byte(c)
+            i += 1
+        };
+        out_lines.push(buf.to_str() ?? "")
+    };
+    std.text.join(out_lines, "\n")
+}
+
+pub fn apply_hyfetch_logo(lg: Logo, full: Vec<str>, overrides: Vec<(u64, str)>, bright: bool) -> Logo needs { Gio, std.mem.Arena } {
+    if lg.source_name.len() == 0 || full.len() == 0 { return lg.clone() }
+    let payload = logo_template_lookup(lg.source_name)
+    if payload.len() == 0 { return lg.clone() }
+    let nl_o: Option<u64> = try { .Some(payload.find("\n")?) } catch { std.NotFound { .. } => .None }
+    if nl_o is .None { return lg.clone() };
+    let nl = nl_o ?? 0
+    let palette = logo_template_palette_with(lg.source_name, overrides)
+    let body = payload[nl + 1..payload.len()].clone()
+    let rewritten = hyfetch_rewrite_art(body, full, palette.clone())
+    let colored = parse_logo_colored_lines(rewritten, palette, bright)
+    let out = lg.clone()
+    out.colored_lines = colored
+    out
+}
+
 pub fn logo_template_palette(name: str) -> Vec<str> needs { Gio, std.mem.Arena } {
     let palette: Vec<str> = ["", "", "", "", "", "", "", "", ""]
     let payload = logo_template_lookup(name)

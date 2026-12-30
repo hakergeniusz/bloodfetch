@@ -1,0 +1,188 @@
+namespace bloodfetch
+
+pub const HYFETCH_DEFAULT_LIGHTNESS: f64 = 0.65
+
+pub struct HyfetchResult {
+    pub ok: bool
+    pub error: str
+    pub palette: Vec<str>
+    pub full: Vec<str>
+}
+
+fn hyfetch_nibble(c: u8) -> i64 {
+    if c >= '0' && c <= '9' { return (c - '0').to_i64() }
+    if c >= 'a' && c <= 'f' { return (c - 'a' + 10).to_i64() }
+    if c >= 'A' && c <= 'F' { return (c - 'A' + 10).to_i64() }
+    -1
+}
+
+pub fn hyfetch_parse_hex(input: str) -> Option<u64> {
+    let digits = input.clone()
+    if digits.len() > 0 && digits.byte(0) == '#' {
+        digits = digits[1..digits.len()].clone()
+    };
+    let n = digits.len()
+    if n != 3 && n != 6 { return .None }
+    let d0 = hyfetch_nibble(digits.byte(0))
+    let d1 = hyfetch_nibble(digits.byte(1))
+    let d2 = hyfetch_nibble(digits.byte(2))
+    if d0 < 0 || d1 < 0 || d2 < 0 { return .None };
+    if n == 3 {
+        let r = (d0 * 17).to_u64()
+        let g = (d1 * 17).to_u64()
+        let b = (d2 * 17).to_u64()
+        return .Some((r << 16) | (g << 8) | b)
+    };
+    let d3 = hyfetch_nibble(digits.byte(3))
+    let d4 = hyfetch_nibble(digits.byte(4))
+    let d5 = hyfetch_nibble(digits.byte(5))
+    if d3 < 0 || d4 < 0 || d5 < 0 { return .None };
+    let r = ((d0 * 16 + d1) * 1).to_u64()
+    let g = ((d2 * 16 + d3) * 1).to_u64()
+    let b = ((d4 * 16 + d5) * 1).to_u64()
+    .Some((r << 16) | (g << 8) | b)
+}
+
+pub fn hyfetch_parse_mode(text: str) -> str {
+    let l = std.text.ascii_lower_str(text)
+    if l == "24bit" || l == "rgb" || l == "truecolor" { return "24bit" }
+    if l == "8bit" || l == "ansi256" || l == "256color" { return "8bit" }
+    ""
+}
+
+pub fn hyfetch_split_names(text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for part in text.split(",") {
+        let t = part.trim()
+        if t.len() > 0 { out.push(t.clone()) }
+    };
+    out
+}
+
+pub fn hyfetch_with_length_indices(len: u64, n: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    if len == 0 { return out }
+    let center = len / 2
+    let repeats = n / len
+    let extras0 = n % len
+    let weights: Vec<u64> = Vec.new()
+    for _ in 0..len { weights.push(repeats) }
+    let extras = extras0
+    if extras % 2 == 1 {
+        weights[center] = weights[center] + 1
+        extras = extras - 1
+    };
+    let pairs = extras / 2
+    for i in 0..pairs {
+        weights[i] = weights[i] + 1
+        let opposite = len - 1 - i
+        weights[opposite] = weights[opposite] + 1
+    };
+    for i in 0..len {
+        let k: u64 = 0
+        while k < weights[i] {
+            out.push(i)
+            k += 1
+        }
+    };
+    out
+}
+
+fn hyfetch_sgr(color: u64, mode: str) -> str needs { Gio } {
+    if mode == "8bit" {
+        return "38;5;${hyfetch_ansi_index(color)}"
+    };
+    let r = (color >> 16) & 0xff
+    let g = (color >> 8) & 0xff
+    let b = color & 0xff
+    "38;2;${r};${g};${b}"
+}
+
+pub fn hyfetch_resolve(opts: Options) -> HyfetchResult needs { Gio, std.mem.Arena } {
+    let res = HyfetchResult { ok: true, error: "", palette: [], full: [] }
+    if opts.hyfetch_presets.len() == 0 { return res }
+    for name in opts.hyfetch_presets {
+        if name == "random" { continue };
+        let known = false
+        for c in opts.hyfetch_custom {
+            if c.0 == name { known = true; break }
+        };
+        if !known && hyfetch_preset_text(name.clone()).len() > 0 { known = true };
+        if !known {
+            res.ok = false
+            res.error = "unknown hyfetch preset: ${name}"
+            return res
+        }
+    };
+    let pick = ""
+    let want_random = false
+    for name in opts.hyfetch_presets {
+        if name == "random" { want_random = true; break }
+    };
+    if want_random {
+        let names: Vec<str> = Vec.new()
+        for c in opts.hyfetch_custom { names.push(c.0.clone()) }
+        let total = hyfetch_preset_count()
+        let idx: u64 = 0
+        while idx < total {
+            let vend = hyfetch_preset_name(idx)
+            let exists = false
+            for n in names { if n == vend { exists = true; break } }
+            if !exists && vend.len() > 0 { names.push(vend.clone()) }
+            idx += 1
+        };
+        if names.len() == 0 {
+            res.ok = false
+            res.error = "unknown hyfetch preset: random"
+            return res
+        };
+        pick = names[hyfetch_random(names.len())].clone()
+    } else {
+        let count = opts.hyfetch_presets.len()
+        pick = opts.hyfetch_presets[hyfetch_random(count)].clone()
+    };
+    let colors: Vec<(u64, u64)> = Vec.new()
+    let mut_custom = false
+    for c in opts.hyfetch_custom {
+        if c.0 == pick {
+            for col in c.1 { colors.push((col, 1u64)) }
+            mut_custom = true
+            break
+        }
+    };
+    if !mut_custom {
+        let encoded = hyfetch_preset_text(pick.clone())
+        for part in encoded.split(",") {
+            if part.len() == 0 { continue };
+            let pair = part.split(":")
+            if pair.len() < 2 { continue };
+            let col = hyfetch_parse_hex(pair[0].clone()) ?? 0
+            let weight = try { std.num.parse_u64(pair[1].trim().clone())? } catch { std.Malformed { .. } => 1u64, std.Overflow { .. } => 1u64 }
+            colors.push((col, weight))
+        }
+    };
+    let requested = if opts.hyfetch_lightness is .Some(v) { v } else { HYFETCH_DEFAULT_LIGHTNESS }
+    let adjusted: Vec<(u64, u64)> = Vec.new()
+    for cw in colors {
+        adjusted.push((hyfetch_clamp_value(cw.0, requested), cw.1))
+    };
+    let full: Vec<str> = Vec.new()
+    let weighted: Vec<u64> = Vec.new()
+    let mode = opts.hyfetch_mode.clone()
+    for cw in adjusted {
+        let sgr = hyfetch_sgr(cw.0, mode)
+        let k: u64 = 0
+        while k < cw.1 {
+            full.push(sgr.clone())
+            weighted.push(cw.0)
+            k += 1
+        }
+    };
+    let palette: Vec<str> = Vec.new()
+    for idx in hyfetch_with_length_indices(weighted.len(), 9) {
+        palette.push(hyfetch_sgr(weighted[idx], mode))
+    };
+    res.palette = palette
+    res.full = full
+    res
+}

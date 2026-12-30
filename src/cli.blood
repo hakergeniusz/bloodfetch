@@ -81,6 +81,16 @@ pub struct Options {
     pub stat_ms: i64
     pub stat_entries: Vec<(u64, f64)>
     pub logo_colors: Vec<(u64, str)>
+    pub hyfetch_presets: Vec<str>
+    pub hyfetch_presets_cli: bool
+    pub hyfetch_mode: str
+    pub hyfetch_mode_cli: bool
+    pub hyfetch_lightness: Option<f64>
+    pub hyfetch_lightness_cli: bool
+    pub hyfetch_custom: Vec<(str, Vec<u64>)>
+    pub hyfetch_enabled: bool
+    pub hyfetch_palette: Vec<str>
+    pub hyfetch_full: Vec<str>
     pub processing_timeout: i64
     pub size_ndigits: Option<u64>
     pub size_binary_prefix: str
@@ -198,6 +208,16 @@ pub fn default_options() -> Options {
         stat_ms: 0,
         stat_entries: [],
         logo_colors: [],
+        hyfetch_presets: [],
+        hyfetch_presets_cli: false,
+        hyfetch_mode: "24bit".clone(),
+        hyfetch_mode_cli: false,
+        hyfetch_lightness: .None,
+        hyfetch_lightness_cli: false,
+        hyfetch_custom: [],
+        hyfetch_enabled: false,
+        hyfetch_palette: [],
+        hyfetch_full: [],
         processing_timeout: 5000,
         size_ndigits: .None,
         size_binary_prefix: "iec".clone(),
@@ -748,6 +768,29 @@ pub fn parse_args(args: [str]) -> Options fails { BadArg } {
         } else if a == "--logo-spin-angle" {
             opts.spin_angle = require_float_range(args, i, raw.clone(), "0", "360", 0.0, 360.0)?
             i += 1
+        } else if a == "--hyfetch-preset" {
+            let value = require_str(args, i, raw.clone())?
+            i += 1
+            opts.hyfetch_presets = hyfetch_split_names(value)
+            opts.hyfetch_presets_cli = true
+        } else if a == "--hyfetch-mode" {
+            let value = require_enum(args, i, raw.clone(), "24bit|rgb|truecolor|8bit|ansi256|256color")?
+            i += 1
+            opts.hyfetch_mode = hyfetch_parse_mode(value)
+            opts.hyfetch_mode_cli = true
+        } else if a == "--hyfetch-lightness" {
+            let v = next_value(args, i)
+            if v is .None {
+                fail bad("usage: --hyfetch-lightness <0.0..1.0>", 477)
+            };
+            let t = v ?? ""
+            let parsed = try { std.num.parse_f64(t)? } catch { std.Malformed { .. } => fail bad("usage: --hyfetch-lightness <0.0..1.0>", 477) }
+            if !std.f64.is_finite(parsed) || parsed < 0.0 || parsed > 1.0 {
+                fail bad("usage: --hyfetch-lightness <0.0..1.0>", 477)
+            };
+            i += 1
+            opts.hyfetch_lightness = .Some(parsed)
+            opts.hyfetch_lightness_cli = true
         } else if a == "--logo-recache" {
             fail BadArg { message: "--logo-recache has been replaced by --logo-cache regen", code: 221u8, raw: true }
         } else if a == "--logo-separate" {

@@ -62,6 +62,12 @@ pub extern service Gio {
     fn json_validate(text: std.ffi.CStr, len: u64, flags: i32, out: [u8]) -> i32 = "bf_json_validate"
     fn file_utf16_bom(path: std.ffi.CStr) -> i32 = "bf_file_utf16_bom"
     fn scan_ds_names(out: [u8]) -> i32 = "bf_scan_ds_names"
+    fn hyfetch_preset_lookup(name: std.ffi.CStr, out: [u8]) -> i32 = "bf_hyfetch_preset_lookup"
+    fn hyfetch_preset_count() -> u64 = "bf_hyfetch_preset_count"
+    fn hyfetch_preset_name_at(index: u64, out: [u8]) -> i32 = "bf_hyfetch_preset_name_at"
+    fn hyfetch_clamp_lightness(color: u32, lightness: f64) -> u32 = "bf_hyfetch_clamp_lightness"
+    fn hyfetch_ansi256(color: u32) -> i32 = "bf_hyfetch_ansi256"
+    fn hyfetch_random_index(len: u64) -> u64 = "bf_hyfetch_random_index"
 }
 
 priv fn cstr(s: str) -> std.ffi.CStr needs { std.mem.Arena } {
@@ -634,4 +640,36 @@ pub fn scan_ds_names() -> str needs { Gio, std.mem.Arena } {
     let len: u64 = 0
     while len < buf.len() && buf[len] != 0 { len += 1 }
     std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn hyfetch_preset_text(name: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 4096u64]
+    if Gio.hyfetch_preset_lookup(cstr(name), buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn hyfetch_preset_count() -> u64 needs { Gio } {
+    Gio.hyfetch_preset_count()
+}
+
+pub fn hyfetch_preset_name(index: u64) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 256u64]
+    if Gio.hyfetch_preset_name_at(index, buf) == 0 { return "" }
+    let len: u64 = 0
+    while len < buf.len() && buf[len] != 0 { len += 1 }
+    std.text.from_utf8_slice(buf[0..len]) ?? ""
+}
+
+pub fn hyfetch_clamp_value(color: u64, lightness: f64) -> u64 needs { Gio } {
+    Gio.hyfetch_clamp_lightness(color.to_u32(), lightness).to_u64()
+}
+
+pub fn hyfetch_ansi_index(color: u64) -> u64 needs { Gio } {
+    Gio.hyfetch_ansi256(color.to_u32()).to_u64()
+}
+
+pub fn hyfetch_random(len: u64) -> u64 needs { Gio } {
+    Gio.hyfetch_random_index(len)
 }

@@ -1772,6 +1772,7 @@ int bf_logo_template_lookup(const char *name, char *out, unsigned long cap) {
 }
 
 #include "display_names_data.inc"
+#include "hyfetch_shim.inc"
 int bf_display_name(const char *module, const char *lang, char *out, unsigned long cap) {
     if (!module || !lang || !out || cap == 0) return 0;
     int lang_idx = 0;
