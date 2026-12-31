@@ -225,3 +225,15 @@ test "hyfetch gradient spread matches upstream weights" {
     let pal: Vec<str> = ["38;2;1;2;3", "38;2;4;5;6"]
     assert hyfetch_rewrite_art("$1 A $$ $2\nB", full, pal) == "$1 A $$ \n$2B"
 }
+
+test "nix_package_line_filter_matches_fastfetch" {
+    assert nix_valid_pkg_line("/nix/store/abc-hello-2.12")
+    assert nix_valid_pkg_line("/nix/store/abc-python3-3.12.1")
+    assert !nix_valid_pkg_line("/nix/store/abc-hello-2.12-doc")
+    assert !nix_valid_pkg_line("/nix/store/abc-hello-2.12-man")
+    assert !nix_valid_pkg_line("/nix/store/abc-hello-2.12-info")
+    assert !nix_valid_pkg_line("/nix/store/abc-hello-2.12-dev")
+    assert !nix_valid_pkg_line("/nix/store/abc-hello-2.12-bin")
+    assert !nix_valid_pkg_line("/nix/store/nixos-system-nixos-24.05.2024")
+    assert !nix_valid_pkg_line("/nix/store/abc-hello")
+}

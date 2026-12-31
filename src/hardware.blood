@@ -441,6 +441,17 @@ pub fn detect_gpus() -> Vec<GpuData> needs { std.sys.Fs, Native, std.mem.Arena }
         };
         let device_id = pci_addr_to_id(slot)
         let name = gpu_name_from_files(slot, vendor, device_id)
+        let frequency: u64 = 0
+        if vendor == "Intel" {
+            let candidates: [str] = ["${base}/device/tile0/gt0/freq0/max_freq", "${base}/gt_max_freq_mhz", "${base}/device/gt_max_freq_mhz"]
+            for cand in candidates {
+                let text = read_trimmed(cand)
+                if text.len() > 0 {
+                    let val = std.num.parse_u64(text) ?? 0u64
+                    if val > 0 { frequency = val; break }
+                }
+            }
+        }
         let gpu_type = "Unknown"
         if vendor == "NVIDIA" && (name.starts_with("GeForce") || name.starts_with("Quadro") || name.starts_with("Tesla")) {
             gpu_type = "Discrete"
@@ -451,7 +462,7 @@ pub fn detect_gpus() -> Vec<GpuData> needs { std.sys.Fs, Native, std.mem.Arena }
             index: .None, core_count: .None, core_usage: .None,
             dedicated_total: .None, dedicated_used: .None, shared_total: .None, shared_used: .None,
             memory_type: "", driver, name, temperature: .None, gpu_type: gpu_type, vendor,
-            platform_api: "DRM (${e.name})", frequency: 0, device_id,
+            platform_api: "DRM (${e.name})", frequency: frequency, device_id,
             pcie_max_gen: 0, pcie_max_lanes: 0, pcie_cur_gen: 0, pcie_cur_lanes: 0,
         })
     };

@@ -1741,7 +1741,8 @@ pub fn module_text(name: str, opts: Options, cache: DesktopCache, cfg: Option<Co
         for b in bats {
             let pct = percent_num_text(b.capacity, 50, 20, opts, false)
             let bval = if b.status.len() > 0 { "${pct} [${b.status}]" } else { pct }
-            rows.push(Row.value(module_key(name, opts), bval))
+            let key = if !b.model_name.is_empty() { "${module_key(name, opts)} (${b.model_name})" } else { module_key(name, opts) }
+            rows.push(Row.value(key, bval))
         };
         return rows
     };

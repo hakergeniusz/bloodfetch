@@ -85,6 +85,13 @@ fn gnome_default_string(schema: str, key: str) -> str {
 }
 
 pub fn gsettings_string(schema: str, key: str) -> str needs { Gio, std.mem.Arena } {
+    let buf: [u8] = [0u8; 4096u64]
+    if Gio.settings_get_string(cstr(schema.clone()), cstr(key.clone()), buf) != 0 {
+        let len: u64 = 0
+        while len < buf.len() && buf[len] != 0 { len += 1 }
+        let val = std.text.from_utf8_slice(buf[0..len]) ?? ""
+        if val.len() > 0 { return val }
+    }
     let fast = dconf_lookup(key)
     if fast.len() > 0 { return fast }
     let fallback = gnome_default_string(schema, key)
@@ -93,7 +100,8 @@ pub fn gsettings_string(schema: str, key: str) -> str needs { Gio, std.mem.Arena
 }
 
 pub fn gsettings_int(schema: str, key: str, default: i32) -> i32 needs { Gio, std.mem.Arena } {
-    if schema == "org.gnome.desktop.interface" && key == "cursor-size" { return default }
+    let out = default
+    if Gio.settings_get_int(cstr(schema), cstr(key), mut out) != 0 { return out }
     default
 }
 
