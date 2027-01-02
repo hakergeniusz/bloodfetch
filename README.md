@@ -20,7 +20,7 @@ Fastfetch-parity system fetch written in Blood, derived from Ross Bratton's `bfe
 ./install.sh
 ```
 
-Installs to `~/.local/bin/bloodfetch` by default. Use `--prefix DIR` or `--bin-dir DIR` to change the destination, `--no-build` to install an existing `./bloodfetch`, or `DESTDIR` for staged package installs. On pre-AVX2 x86-64 machines set `BLOOD_CPU=generic`.
+Installs to `~/.local/bin/bloodfetch` by default. Use `--prefix DIR` or `--bin-dir DIR` to change the destination, `--no-build` to install an existing `./bloodfetch`, or `DESTDIR` for staged package installs. Prebuilt release installs include a runtime dispatcher (`bloodfetch`) plus per-CPU binaries in `bloodfetch.d/`; the dispatcher picks the best variant for the host CPU and falls back to older levels. Source builds compile one binary for the compiler's default target (`x86-64-v3` on x86-64), so on pre-AVX2 x86-64 machines set `BLOOD_CPU=generic`.
 
 One-liner (downloads the matching prebuilt GitHub release binary, verifies its SHA-256 sidecar, and falls back to building the source archive with the Blood compiler):
 
@@ -28,7 +28,7 @@ One-liner (downloads the matching prebuilt GitHub release binary, verifies its S
 curl -fsSL https://hakergeniusz.github.io/bloodfetch/install.sh | sh
 ```
 
-Prebuilt Linux `x86_64` and `aarch64` assets are built by `.github/workflows/release.yml` and attached to `v*` GitHub releases with `.sha256` sidecars. The piped installer accepts the same `--prefix`, `--bin-dir`, and `--version TAG` options via `sh -s -- ...`; set `BLOODFETCH_FROM_SOURCE=1` to force a source build.
+Prebuilt Linux `x86_64` and `aarch64` assets are built by `.github/workflows/release.yml` and attached to `v*` GitHub releases with `.sha256` sidecars. Each archive contains `x86_64` variants for `generic`, `v2`, `v3` and `v4` (or `aarch64` variants for `generic` and `v8.2`); the installed `bloodfetch` dispatcher detects CPU features at runtime and execs the fastest available variant, falling back down the list. Set `BLOODFETCH_VARIANT=generic|v2|v3|v4` (or `v8.2` on aarch64) to force a specific variant. The piped installer accepts the same `--prefix`, `--bin-dir`, and `--version TAG` options via `sh -s -- ...`; set `BLOODFETCH_FROM_SOURCE=1` to force a source build.
 
 ## Build, test, benchmark
 
@@ -40,11 +40,13 @@ blood build bloodfetch.main -o bloodfetch --lto thin --opt 3
 ./bench.sh
 ```
 
-For pre-AVX2 x86-64 machines build with `BLOOD_CPU=generic`:
+Source builds target one CPU level; for pre-AVX2 x86-64 machines build with `BLOOD_CPU=generic`:
 
 ```sh
 BLOOD_CPU=generic blood build bloodfetch.main -o bloodfetch --lto thin --opt 3
 ```
+
+CI builds the multi-version release layout by compiling each level with `BLOOD_CPU` (`generic`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4` on x86-64; default and `generic` on aarch64) and compiling `src/dispatch.c` as the launcher.
 
 `parity.sh` checks fastfetch 2.73.1 and rustfetch when available; override the references with `FASTFETCH_REF` and `RUSTFETCH_REF`. The rustfetch test suite is copied under `tests/rustfetch/`:
 
@@ -64,6 +66,7 @@ Standard mode keeps bloodfetch defaults (fastfetch 2.73.1 behavior, with rustfet
 - `src/system.blood`, `src/desktop.blood`, `src/hardware.blood`, `src/extra.blood`, `src/statfs.blood` - detection
 - `src/logo.blood`, `src/spin.blood`, `src/icons.blood`, `src/help.blood`, `src/features.blood`, `src/modules_doc.blood`, `src/logos_doc.blood`, `src/widechar_width.inc` - logos, 3D spin and image rendering helpers, icons, docs, display width table
 - `src/gio_shim.c`, `src/gio_ffi.blood`, `src/cpu_tables.inc` - C FFI shim for Linux/libc/DRM/CPUID/dconf/D-Bus/GIO/V4L2/I2C/nl80211/OpenCL/VA-API
+- `src/dispatch.c` - release CPU dispatcher that selects the best `bloodfetch.d/` variant at runtime
 - `src/*_data.inc` - embedded logo art/palettes, help text, translations and list data
 - `tests/bloodfetch_tests.blood` - unit tests
 

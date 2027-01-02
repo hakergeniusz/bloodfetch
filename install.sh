@@ -44,7 +44,8 @@ Options:
 Environment:
   BLOOD                 Blood compiler command (default: blood)
   BLOOD_PKG_CACHE       Blood package cache directory
-  BLOOD_CPU             Set to generic for pre-AVX2 x86-64 builds
+  BLOOD_CPU             CPU target for source builds (default compiler target;
+                        use generic for pre-AVX2 x86-64)
   BLOODFETCH_FROM_SOURCE  Set to 1 to skip prebuilt assets and build source
   BLOODFETCH_RELEASE_BASE Override the GitHub release download base URL
   DESTDIR               Optional staging directory for package installs
@@ -123,9 +124,13 @@ if [ "$SCRIPT_IS_FILE" -eq 1 ] && [ -f "$SCRIPT_DIR/package.blood" ] && [ -f "$S
     local_tree=1
 fi
 
+variant_dir=
 if [ "$NO_BUILD" -eq 1 ]; then
     src=$SCRIPT_DIR/bloodfetch
     [ -x "$src" ] || { printf 'error: %s not found or not executable; build it first or omit --no-build\n' "$src" >&2; exit 1; }
+    if [ -d "$SCRIPT_DIR/bloodfetch.d" ]; then
+        variant_dir=$SCRIPT_DIR/bloodfetch.d
+    fi
 else
     work=$(mktemp -d "${TMPDIR:-/tmp}/bloodfetch-install.XXXXXX")
     src=
@@ -184,6 +189,10 @@ else
                         fi
                         if [ -f "$candidate" ]; then
                             src=$candidate
+                            candidate_dir=$(dirname -- "$candidate")
+                            if [ -d "$candidate_dir/bloodfetch.d" ]; then
+                                variant_dir=$candidate_dir/bloodfetch.d
+                            fi
                             prebuilt=1
                             printf 'Downloaded bloodfetch %s (%s), SHA-256 verified\n' "$ver" "$platform_suffix"
                         fi
@@ -230,6 +239,16 @@ fi
 install -d "$FINAL_DIR"
 tmp_dest=$FINAL_DIR/.bloodfetch.tmp.$$
 install -m 0755 "$src" "$tmp_dest"
+if [ -n "${variant_dir:-}" ] && [ -d "$variant_dir" ]; then
+    install -d "$FINAL_DIR/bloodfetch.d"
+    for f in "$variant_dir"/bloodfetch-*; do
+        [ -f "$f" ] || continue
+        base=${f##*/}
+        tmp_var=$FINAL_DIR/bloodfetch.d/.$base.tmp.$$
+        install -m 0755 "$f" "$tmp_var"
+        mv -f -- "$tmp_var" "$FINAL_DIR/bloodfetch.d/$base"
+    done
+fi
 mv -f -- "$tmp_dest" "$FINAL_DIR/bloodfetch"
 tmp_dest=
 
