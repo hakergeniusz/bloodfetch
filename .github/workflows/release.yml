@@ -37,7 +37,7 @@ jobs:
           else
             magick_pkg=libmagickcore-6.q16-dev
           fi
-          sudo apt-get install -y clang lld liblua5.4-dev "$magick_pkg" libdrm-dev libegl-dev libgl-dev libglx-dev libx11-dev
+          sudo apt-get install -y binutils clang lld liblua5.4-dev "$magick_pkg" libdrm-dev libegl-dev libgl-dev libglx-dev libx11-dev
 
       - name: Download Blood toolchain
         shell: bash
@@ -71,11 +71,15 @@ jobs:
               -o build/bloodfetch.d/bloodfetch-aarch64-v8.2
           fi
           # Build the dispatcher for the baseline ISA so it runs on old CPUs.
+          # Ubuntu 26.04 links startup objects marked x86-64-v3, which makes
+          # glibc refuse to start the launcher on pre-Haswell machines; drop
+          # the inherited GNU ISA property since our code is baseline-only.
           if [ "${{ matrix.arch }}" = x86_64 ]; then
             clang -march=x86-64 -O2 -Wall -Wextra -o build/bloodfetch src/dispatch.c
           else
             clang -march=armv8-a -O2 -Wall -Wextra -o build/bloodfetch src/dispatch.c
           fi
+          objcopy --remove-section .note.gnu.property build/bloodfetch
           ./build/bloodfetch --version
           file build/bloodfetch build/bloodfetch.d/*
 
