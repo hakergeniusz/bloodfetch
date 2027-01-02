@@ -70,7 +70,12 @@ jobs:
             blood build --release bloodfetch.main \
               -o build/bloodfetch.d/bloodfetch-aarch64-v8.2
           fi
-          clang -O2 -Wall -Wextra -o build/bloodfetch src/dispatch.c
+          # Build the dispatcher for the baseline ISA so it runs on old CPUs.
+          if [ "${{ matrix.arch }}" = x86_64 ]; then
+            clang -march=x86-64 -O2 -Wall -Wextra -o build/bloodfetch src/dispatch.c
+          else
+            clang -march=armv8-a -O2 -Wall -Wextra -o build/bloodfetch src/dispatch.c
+          fi
           ./build/bloodfetch --version
           file build/bloodfetch build/bloodfetch.d/*
 
